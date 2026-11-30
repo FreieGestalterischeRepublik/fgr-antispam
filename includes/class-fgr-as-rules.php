@@ -223,25 +223,74 @@ class FGR_AS_Rules {
 
     // ── nach der Prüfung ─────────────────────────────────────────────────────
 
-    /** Protokoll: alles, was am Ende als Spam gilt (auch von CF7 selbst abgelehnte Einsendungen) */
+    /**
+     * Protokoll am Ende der Prüfung: blockierte Einsendungen (auch von CF7 selbst abgelehnte) und – wenn
+     * eingeschaltet – durchgelassene. Bei durchgelassenen wird nur der Nachrichtentext gespeichert, keine
+     * Namen, Firmen oder anderen Felder.
+     */
     public static function log( $spam, $submission = null ) {
-        if ( ! $spam || ! $submission instanceof WPCF7_Submission || ! FGR_AS_Config::get( 'reporting' ) ) {
+        if ( ! $submission instanceof WPCF7_Submission || ! FGR_AS_Config::get( $spam ? 'reporting' : 'log_passed' ) ) {
             return $spam;
         }
         try {
             $form = $submission->get_contact_form();
             $data = (array) $submission->get_posted_data();
-            $msg  = self::values( $data, FGR_AS_Config::lines( FGR_AS_Config::get( 'message_fields' ), true ) );
+            $raw  = $_POST; // phpcs:ignore WordPress.Security.NonceVerification
+            $text = self::log_text( $data, $form, ! $spam );
             FGR_AS_Log::add(
                 $form ? (int) $form->id() : 0,
-                self::$hit ?: 'other',
+                $spam ? ( self::$hit ?: 'other' ) : 'passed',
                 (string) $submission->get_meta( 'remote_ip' ),
-                implode( ' ', $msg ?: self::values( $data ) )
+                $text,
+                self::signals( $data, $raw, $text )
             );
         } catch ( \Throwable $e ) {
             // Protokoll ist Nebensache
         }
         return $spam;
+    }
+
+    /**
+     * Text fürs Protokoll: die Nachrichtenfelder; ohne Nachrichtenfeld die mehrzeiligen Felder (textarea) des
+     * Formulars. Bei blockierten Einsendungen notfalls alle Textfelder außer Name und E-Mail, damit man den
+     * Spam erkennt.
+     */
+    private static function log_text( array $data, $form, bool $passed ): string {
+        $c   = FGR_AS_Config::all();
+        $msg = self::values( $data, FGR_AS_Config::lines( $c['message_fields'], true ) );
+        if ( ! $msg && $form ) {
+            $areas = [];
+            $skip  = FGR_AS_Config::lines( $c['name_fields'], true );
+            foreach ( $form->scan_form_tags() as $tag ) {
+                if ( 'textarea' === $tag->basetype ) {
+                    $areas[] = $tag->name;
+                } elseif ( ! $passed && in_array( $tag->basetype, [ 'text', 'url' ], true ) && ! in_array( $tag->name, $skip, true ) ) {
+                    $areas[] = $tag->name;
+                }
+            }
+            $msg = self::values( $data, $areas );
+        }
+        return implode( ' ', $msg );
+    }
+
+    /** Messwerte für die Auswertung (ohne personenbezogene Inhalte) */
+    public static function signals( array $data, array $raw, string $text ): array {
+        $t     = (string) ( $raw[ self::F_TIME ] ?? '' );
+        $s     = (string) ( $raw[ self::F_SIG ] ?? '' );
+        $valid = ctype_digit( $t ) && hash_equals( self::sign( (int) $t ), $s );
+        $all   = implode( ' ', self::values( $data ) );
+        $len   = function_exists( 'mb_strlen' ) ? mb_strlen( trim( $text ), 'UTF-8' ) : strlen( trim( $text ) );
+        // Anteil lateinischer Buchstaben an allen Buchstaben der Nachricht
+        $letters = preg_match_all( '/\p{L}/u', $text );
+        $latin   = preg_match_all( '/\p{Latin}/u', $text );
+        return [
+            'secs'        => $valid ? max( 0, time() - (int) $t ) : null,
+            'links'       => (int) preg_match_all( '~https?://|www\.~i', $text ),
+            'len'         => $len,
+            'script'      => (bool) preg_match( '/[\p{Cyrillic}\p{Han}]/u', $all ),
+            'latin_ratio' => $letters ? (int) round( 100 * $latin / $letters ) : 100,
+            'honeypot'    => '' !== trim( (string) ( $raw[ self::F_HONEY ] ?? '' ) ),
+        ];
     }
 
     /** eigener Hinweis bei Ablehnung durch dieses Plugin (sonst der Spam-Text des Formulars) */

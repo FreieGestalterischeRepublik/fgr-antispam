@@ -3,18 +3,23 @@ defined( 'ABSPATH' ) || exit;
 
 /**
  * Backend: FGR Plugins → Antispam, nur für FGR (Administratoren mit @fgr.design-Adresse).
+ * Reiter „Auswertung“ (Kennzahlen, Verlauf, Protokoll mit Bewertung, Export, Wortvorschläge) und
+ * „Einstellungen“ (Status, Einstellungen, Text testen, Datenschutz-Textbaustein).
  * Andere Administratoren erreichen die Seite über die Plugin-Übersicht, sehen dort aber nur einen Hinweis.
  */
 class FGR_AS_Admin {
 
-    const PAGE = 'fgr-antispam';
+    const PAGE     = 'fgr-antispam';
+    const PER_PAGE = 50;
+    const RANGES   = [ 7 => '7 Tage', 30 => '30 Tage', 90 => '90 Tage', 365 => '12 Monate' ];
 
     public function __construct() {
         add_action( 'admin_menu', [ $this, 'menu' ], 20 );
         add_action( 'admin_init', [ $this, 'handle' ] );
+        add_action( 'admin_init', [ $this, 'export' ] );
         add_filter( 'plugin_action_links_' . plugin_basename( FGR_AS_FILE ), function ( $links ) {
             if ( FGR_AS_Config::can_manage() ) {
-                array_unshift( $links, '<a href="' . esc_url( self::url() ) . '">Einstellungen</a>' );
+                array_unshift( $links, '<a href="' . esc_url( self::url() ) . '">Auswertung</a>' );
             }
             return $links;
         } );
@@ -31,12 +36,16 @@ class FGR_AS_Admin {
         add_submenu_page( FGR_AS_Config::can_manage() ? $parent : '', 'FGR Antispam', 'Antispam', 'manage_options', self::PAGE, [ $this, 'render' ] );
     }
 
+    // ── Aktionen ─────────────────────────────────────────────────────────────
+
     public function handle(): void {
         if ( empty( $_POST['fgr_as_action'] ) || ! FGR_AS_Config::can_manage() ) {
             return;
         }
         check_admin_referer( 'fgr_antispam', 'fgr_as_nonce' );
         $action = sanitize_key( $_POST['fgr_as_action'] );
+        $back   = [ 'tab' => 'settings' ];
+        $hash   = '';
 
         if ( 'save' === $action ) {
             $in  = wp_unslash( $_POST );
@@ -67,11 +76,89 @@ class FGR_AS_Admin {
             self::notice( '' === $data['error'] ? 'Zentrale Liste neu geladen: ' . count( $data['terms'] ) . ' Begriffe.' : 'Zentrale Liste konnte nicht geladen werden: ' . $data['error'] . ' Es gilt weiter die zuletzt geladene Liste.', '' === $data['error'] ? 'success' : 'error' );
         }
         if ( 'test' === $action ) {
-            $text = sanitize_textarea_field( wp_unslash( $_POST['test_text'] ?? '' ) );
-            set_transient( 'fgr_as_test_' . get_current_user_id(), $text, 300 );
+            set_transient( 'fgr_as_test_' . get_current_user_id(), sanitize_textarea_field( wp_unslash( $_POST['test_text'] ?? '' ) ), 300 );
+            $hash = 'fgr-as-test';
         }
-        wp_safe_redirect( self::url() . ( 'test' === $action ? '#fgr-as-test' : '' ) );
+        if ( 'verdict' === $action ) {
+            $verdict = sanitize_key( $_POST['verdict'] ?? '' );
+            $verdict = 'reset' === $verdict ? '' : $verdict;
+            if ( isset( FGR_AS_Log::VERDICTS[ $verdict ] ) ) {
+                $n = FGR_AS_Log::set_verdict( (array) ( $_POST['ids'] ?? [] ), $verdict );
+                self::notice( $n . ' Eintrag/Einträge: Bewertung „' . FGR_AS_Log::VERDICTS[ $verdict ] . '“.' );
+            }
+            $back = self::filter_args( wp_unslash( $_POST ) );
+            $hash = 'fgr-as-entries';
+        }
+        wp_safe_redirect( self::url( $back ) . ( $hash ? '#' . $hash : '' ) );
         exit;
+    }
+
+    /** CSV-Export der gefilterten Einträge (GET mit Nonce) */
+    public function export(): void {
+        if ( empty( $_GET['fgr_as_export'] ) || self::PAGE !== ( $_GET['page'] ?? '' ) || ! FGR_AS_Config::can_manage() ) { // phpcs:ignore WordPress.Security.NonceVerification
+            return;
+        }
+        check_admin_referer( 'fgr_antispam_export' );
+        $rows = FGR_AS_Log::entries( self::filter( wp_unslash( $_GET ) ), 10000 );
+        nocache_headers();
+        header( 'Content-Type: text/csv; charset=utf-8' );
+        header( 'Content-Disposition: attachment; filename="antispam-' . sanitize_file_name( (string) wp_parse_url( home_url(), PHP_URL_HOST ) ) . '-' . gmdate( 'Y-m-d' ) . '.csv"' );
+        $out = fopen( 'php://output', 'w' );
+        fwrite( $out, "\xEF\xBB\xBF" );
+        fputcsv( $out, [ 'Zeit (UTC)', 'Formular', 'Ergebnis', 'Grund', 'Bewertung', 'IP-Hash', 'Sekunden', 'Links', 'Zeichen', 'fremde Zeichen', 'Auszug' ], ';', '"', '' );
+        foreach ( $rows as $r ) {
+            $s   = (array) json_decode( $r['signals'], true );
+            $row = [
+                $r['created_at'],
+                FGR_AS_Log::form_title( (int) $r['form_id'] ),
+                'passed' === $r['result'] ? 'durchgelassen' : 'blockiert',
+                $r['rule'],
+                FGR_AS_Log::VERDICTS[ $r['verdict'] ] ?? '',
+                substr( $r['ip_hash'], 0, 12 ),
+                $s['secs'] ?? '',
+                $s['links'] ?? '',
+                $s['len'] ?? '',
+                empty( $s['script'] ) ? '' : 'ja',
+                $r['excerpt'],
+            ];
+            // Schutz vor Formeln beim Öffnen in Excel
+            $row = array_map( function ( $v ) {
+                $v = (string) $v;
+                return preg_match( '/^[=+\-@\t]/', $v ) ? "'" . $v : $v;
+            }, $row );
+            fputcsv( $out, $row, ';', '"', '' );
+        }
+        fclose( $out );
+        exit;
+    }
+
+    /** Filter aus GET/POST (nur bekannte Werte) */
+    private static function filter( array $in ): array {
+        $days = (int) ( $in['days'] ?? 30 );
+        $days = isset( self::RANGES[ $days ] ) ? $days : 30;
+        return [
+            'days'    => $days,
+            'from'    => gmdate( 'Y-m-d', time() - ( $days - 1 ) * DAY_IN_SECONDS ),
+            'to'      => gmdate( 'Y-m-d' ),
+            'form'    => (int) ( $in['form'] ?? 0 ),
+            'result'  => in_array( $in['result'] ?? '', [ 'blocked', 'passed' ], true ) ? $in['result'] : '',
+            'rule'    => isset( FGR_AS_Log::RULES[ $in['rule'] ?? '' ] ) ? $in['rule'] : '',
+            'verdict' => in_array( $in['verdict_filter'] ?? ( $in['verdict'] ?? '' ), [ 'spam', 'ham', 'none' ], true ) ? ( $in['verdict_filter'] ?? $in['verdict'] ) : '',
+            'q'       => sanitize_text_field( (string) ( $in['q'] ?? '' ) ),
+        ];
+    }
+
+    /** Filter als URL-Parameter (ohne Leerwerte) */
+    private static function filter_args( array $in ): array {
+        // beim Bewerten heißt der Button „verdict“ – der Filter kommt dann aus verdict_filter
+        if ( isset( $in['fgr_as_action'] ) ) {
+            unset( $in['verdict'] );
+        }
+        $f = self::filter( $in );
+        unset( $f['from'], $f['to'] );
+        return array_filter( $f, function ( $v ) {
+            return '' !== $v && 0 !== $v;
+        } );
     }
 
     private static function notice( string $msg, string $type = 'success' ): void {
@@ -90,31 +177,220 @@ class FGR_AS_Admin {
             echo '<h1>FGR Antispam</h1><div class="notice notice-info inline"><p>Der Spam-Schutz für die Kontaktformulare ist aktiv. Die Einstellungen verwaltet die Freie Gestalterische Republik. Bei Fragen wenden Sie sich bitte an uns.</p></div></div>';
             return;
         }
-        $c       = FGR_AS_Config::all();
-        $central = FGR_AS_Blocklist::central();
-        $notice  = get_transient( 'fgr_as_notice_' . get_current_user_id() );
+        $tab    = 'settings' === sanitize_key( $_GET['tab'] ?? '' ) ? 'settings' : 'log'; // phpcs:ignore WordPress.Security.NonceVerification
+        $notice = get_transient( 'fgr_as_notice_' . get_current_user_id() );
         if ( $notice ) {
             delete_transient( 'fgr_as_notice_' . get_current_user_id() );
         }
-        $lock = function ( string $key ): string {
-            return FGR_AS_Config::locked( $key ) ? ' disabled title="festgelegt in der wp-config.php (' . esc_attr( FGR_AS_Config::constant( $key ) ) . ')"' : '';
-        };
         ?>
         <style>
-            .fgr-as .fgr-as-box{background:#fff;border:1px solid #c3c4c7;padding:4px 20px 16px;margin:16px 0;max-width:1100px}
+            .fgr-as .fgr-as-box{background:#fff;border:1px solid #c3c4c7;padding:4px 20px 16px;margin:16px 0}
             .fgr-as .fgr-as-ok{color:#008a20}.fgr-as .fgr-as-warn{color:#b32d2e}.fgr-as .fgr-as-muted{color:#646970}
-            .fgr-as table.widefat td,.fgr-as table.widefat th{padding:6px 10px}
+            .fgr-as table.widefat td,.fgr-as table.widefat th{padding:6px 10px;vertical-align:top}
             .fgr-as .fgr-as-excerpt{max-width:520px;word-break:break-word}
+            .fgr-as .fgr-as-kpis{display:flex;gap:12px;flex-wrap:wrap;margin:12px 0}
+            .fgr-as .fgr-as-kpi{background:#f6f7f7;border:1px solid #dcdcde;border-radius:4px;padding:10px 16px;min-width:130px}
+            .fgr-as .fgr-as-kpi strong{display:block;font-size:22px;line-height:1.3}
+            .fgr-as .fgr-as-kpi span{color:#646970;font-size:12px}
+            .fgr-as .fgr-as-days{display:flex;align-items:flex-end;gap:2px;height:110px;border-bottom:1px solid #c3c4c7;padding-top:6px}
+            .fgr-as .fgr-as-day{flex:1;display:flex;flex-direction:column-reverse;min-width:2px}
+            .fgr-as .fgr-as-day i{display:block}
+            .fgr-as .b-blocked{background:#d63638}.fgr-as .b-passed{background:#2271b1}
+            .fgr-as .fgr-as-legend i{display:inline-block;width:10px;height:10px;margin:0 4px 0 12px;vertical-align:middle}
+            .fgr-as .fgr-as-badge{display:inline-block;border-radius:3px;padding:0 6px;font-size:11px;line-height:18px;white-space:nowrap}
+            .fgr-as .v-spam{background:#fcf0f1;color:#8a2424}.fgr-as .v-ham{background:#edfaef;color:#00631c}
+            .fgr-as .r-blocked{background:#fcf0f1;color:#b32d2e}.fgr-as .r-passed{background:#f0f6fc;color:#2271b1}
+            .fgr-as .fgr-as-filters select,.fgr-as .fgr-as-filters input{vertical-align:middle;margin:0 4px 6px 0}
+            .fgr-as tr.is-slipped td,.fgr-as tr.is-slipped th{background:#fff8e5}
         </style>
         <h1>FGR Antispam</h1>
         <?php if ( $notice ) : ?><div class="notice notice-<?php echo esc_attr( $notice[1] ); ?> is-dismissible"><p><?php echo esc_html( $notice[0] ); ?></p></div><?php endif; ?>
+        <nav class="nav-tab-wrapper">
+            <a href="<?php echo esc_url( self::url() ); ?>" class="nav-tab<?php echo 'log' === $tab ? ' nav-tab-active' : ''; ?>">Auswertung</a>
+            <a href="<?php echo esc_url( self::url( [ 'tab' => 'settings' ] ) ); ?>" class="nav-tab<?php echo 'settings' === $tab ? ' nav-tab-active' : ''; ?>">Einstellungen</a>
+        </nav>
+        <?php
+        if ( 'settings' === $tab ) {
+            $this->render_settings();
+        } else {
+            $this->render_log();
+        }
+        echo '</div>';
+    }
+
+    // ── Auswertung ───────────────────────────────────────────────────────────
+
+    private function render_log(): void {
+        $c     = FGR_AS_Config::all();
+        $f     = self::filter( wp_unslash( $_GET ) ); // phpcs:ignore WordPress.Security.NonceVerification
+        $page  = max( 1, (int) ( $_GET['paged'] ?? 1 ) ); // phpcs:ignore WordPress.Security.NonceVerification
+        $days  = self::fill_days( FGR_AS_Log::split( $f['from'], $f['to'], 'day' ), $f['days'] );
+        $forms = FGR_AS_Log::split( $f['from'], $f['to'], 'form_id' );
+        $rules = array_filter( FGR_AS_Log::counts( $f['from'], $f['to'], 0, 'rule' ), function ( $r ) {
+            return 'passed' !== $r['rule'];
+        } );
+        $blocked = array_sum( array_column( $days, 'blocked' ) );
+        $passed  = array_sum( array_column( $days, 'passed' ) );
+        $total   = $blocked + $passed;
+        $verd    = FGR_AS_Log::verdict_counts( $f['from'], $f['to'] );
+        $max     = 1;
+        foreach ( $days as $d ) {
+            $max = max( $max, $d['blocked'] + $d['passed'] );
+        }
+        $settings_url = self::url( [ 'tab' => 'settings' ] );
+        ?>
+        <?php if ( ! $c['reporting'] && ! $c['log_passed'] ) : ?>
+            <div class="notice notice-warning inline" style="margin-top:16px"><p>Das Protokoll ist aus – es werden keine Einsendungen gezählt. Einschalten unter <a href="<?php echo esc_url( $settings_url ); ?>">Einstellungen</a>.</p></div>
+        <?php elseif ( ! $c['log_passed'] ) : ?>
+            <div class="notice notice-info inline" style="margin-top:16px"><p>Es werden nur blockierte Einsendungen protokolliert. Um durchgerutschten Spam zu finden, unter <a href="<?php echo esc_url( $settings_url ); ?>">Einstellungen</a> auch durchgelassene Einsendungen protokollieren.</p></div>
+        <?php endif; ?>
+
+        <div class="fgr-as-box">
+            <form method="get" style="float:right;margin-top:12px">
+                <input type="hidden" name="page" value="<?php echo esc_attr( self::PAGE ); ?>">
+                <select name="days" onchange="this.form.submit()">
+                    <?php foreach ( self::RANGES as $d => $label ) : ?><option value="<?php echo (int) $d; ?>" <?php selected( $f['days'], $d ); ?>>letzte <?php echo esc_html( $label ); ?></option><?php endforeach; ?>
+                </select>
+            </form>
+            <h2>Überblick</h2>
+            <div class="fgr-as-kpis">
+                <div class="fgr-as-kpi"><strong><?php echo (int) $total; ?></strong><span>Einsendungen<?php echo $c['log_passed'] ? '' : ' (nur blockierte gezählt)'; ?></span></div>
+                <div class="fgr-as-kpi"><strong class="fgr-as-warn"><?php echo (int) $blocked; ?></strong><span>blockiert<?php echo $total && $passed ? ' · ' . (int) round( 100 * $blocked / $total ) . ' %' : ''; ?></span></div>
+                <div class="fgr-as-kpi"><strong style="color:#2271b1"><?php echo (int) $passed; ?></strong><span>durchgelassen</span></div>
+                <div class="fgr-as-kpi"><strong><?php echo (int) $verd['open_passed']; ?></strong><span>durchgelassen, nicht bewertet¹</span></div>
+                <div class="fgr-as-kpi"><strong><?php echo (int) $verd['slipped']; ?></strong><span>durchgerutschter Spam¹</span></div>
+                <div class="fgr-as-kpi"><strong><?php echo (int) $verd['false_positive']; ?></strong><span>Fehlalarme¹</span></div>
+            </div>
+            <div class="fgr-as-days">
+                <?php foreach ( $days as $day => $d ) : ?>
+                    <div class="fgr-as-day" title="<?php echo esc_attr( wp_date( 'd.m.Y', strtotime( $day . ' 12:00 UTC' ) ) . ': ' . $d['blocked'] . ' blockiert, ' . $d['passed'] . ' durchgelassen' ); ?>">
+                        <i class="b-blocked" style="height:<?php echo (int) round( 100 * $d['blocked'] / $max ); ?>px"></i>
+                        <i class="b-passed" style="height:<?php echo (int) round( 100 * $d['passed'] / $max ); ?>px"></i>
+                    </div>
+                <?php endforeach; ?>
+            </div>
+            <p class="fgr-as-legend fgr-as-muted" style="font-size:12px">Einsendungen pro Tag (höchstens <?php echo (int) $max; ?>)<i class="b-blocked"></i>blockiert<i class="b-passed"></i>durchgelassen · ¹ aus dem Protokoll der letzten <?php echo (int) $c['retention']; ?> Tage</p>
+
+            <div style="display:flex;gap:24px;flex-wrap:wrap">
+                <table class="widefat striped" style="max-width:560px;width:auto;flex:1"><thead><tr><th>Grund der Blockierung</th><th style="text-align:right">Anzahl</th></tr></thead><tbody>
+                    <?php if ( ! $rules ) : ?><tr><td colspan="2" class="fgr-as-muted">–</td></tr><?php endif; ?>
+                    <?php foreach ( $rules as $r ) : ?><tr><td><a href="<?php echo esc_url( self::url( [ 'days' => $f['days'], 'rule' => $r['rule'] ] ) . '#fgr-as-entries' ); ?>"><?php echo esc_html( FGR_AS_Log::RULES[ $r['rule'] ] ?? $r['rule'] ); ?></a></td><td style="text-align:right"><?php echo (int) $r['hits']; ?></td></tr><?php endforeach; ?>
+                </tbody></table>
+                <table class="widefat striped" style="max-width:520px;width:auto;flex:1"><thead><tr><th>Formular</th><th style="text-align:right">blockiert</th><th style="text-align:right">durchgelassen</th></tr></thead><tbody>
+                    <?php if ( ! $forms ) : ?><tr><td colspan="3" class="fgr-as-muted">–</td></tr><?php endif; ?>
+                    <?php foreach ( $forms as $id => $r ) : ?><tr><td><a href="<?php echo esc_url( self::url( [ 'days' => $f['days'], 'form' => $id ] ) . '#fgr-as-entries' ); ?>"><?php echo esc_html( FGR_AS_Log::form_title( (int) $id ) ); ?></a></td><td style="text-align:right"><?php echo (int) $r['blocked']; ?></td><td style="text-align:right"><?php echo (int) $r['passed']; ?></td></tr><?php endforeach; ?>
+                </tbody></table>
+            </div>
+        </div>
+        <?php
+        $this->render_entries( $f, $page, $c );
+        $this->render_suggestions();
+    }
+
+    /** alle Tage des Zeitraums, auch ohne Einsendungen */
+    private static function fill_days( array $split, int $days ): array {
+        $out = [];
+        for ( $i = $days - 1; $i >= 0; $i-- ) {
+            $d         = gmdate( 'Y-m-d', time() - $i * DAY_IN_SECONDS );
+            $out[ $d ] = $split[ $d ] ?? [ 'blocked' => 0, 'passed' => 0 ];
+        }
+        return $out;
+    }
+
+    private function render_entries( array $f, int $page, array $c ): void {
+        $count    = FGR_AS_Log::count_entries( $f );
+        $entries  = FGR_AS_Log::entries( $f, self::PER_PAGE, ( $page - 1 ) * self::PER_PAGE );
+        $pages    = max( 1, (int) ceil( $count / self::PER_PAGE ) );
+        $args     = self::filter_args( $f );
+        $form_ids = array_keys( FGR_AS_Log::split( gmdate( 'Y-m-d', time() - 364 * DAY_IN_SECONDS ), gmdate( 'Y-m-d' ), 'form_id' ) );
+        ?>
+        <div class="fgr-as-box" id="fgr-as-entries">
+            <h2>Protokoll <span class="fgr-as-muted" style="font-size:13px;font-weight:400">– Einzeleinträge der letzten <?php echo (int) $c['retention']; ?> Tage, ältere sind gelöscht</span></h2>
+            <form method="get" class="fgr-as-filters">
+                <input type="hidden" name="page" value="<?php echo esc_attr( self::PAGE ); ?>">
+                <input type="hidden" name="days" value="<?php echo (int) $f['days']; ?>">
+                <select name="result"><option value="">alle Ergebnisse</option><option value="passed" <?php selected( $f['result'], 'passed' ); ?>>durchgelassen</option><option value="blocked" <?php selected( $f['result'], 'blocked' ); ?>>blockiert</option></select>
+                <select name="verdict"><option value="">alle Bewertungen</option><option value="none" <?php selected( $f['verdict'], 'none' ); ?>>nicht bewertet</option><option value="spam" <?php selected( $f['verdict'], 'spam' ); ?>>Spam</option><option value="ham" <?php selected( $f['verdict'], 'ham' ); ?>>kein Spam</option></select>
+                <select name="rule"><option value="">alle Gründe</option><?php foreach ( FGR_AS_Log::RULES as $k => $l ) : ?><option value="<?php echo esc_attr( $k ); ?>" <?php selected( $f['rule'], $k ); ?>><?php echo esc_html( $k ); ?></option><?php endforeach; ?></select>
+                <select name="form"><option value="0">alle Formulare</option><?php foreach ( $form_ids as $id ) : ?><option value="<?php echo (int) $id; ?>" <?php selected( $f['form'], (int) $id ); ?>><?php echo esc_html( FGR_AS_Log::form_title( (int) $id ) ); ?></option><?php endforeach; ?></select>
+                <input type="search" name="q" value="<?php echo esc_attr( $f['q'] ); ?>" placeholder="Text im Auszug">
+                <?php submit_button( 'Filtern', 'secondary', '', false ); ?>
+                <a href="<?php echo esc_url( self::url( [ 'days' => $f['days'] ] ) . '#fgr-as-entries' ); ?>" style="margin-left:6px">zurücksetzen</a>
+                <a href="<?php echo esc_url( wp_nonce_url( self::url( $args + [ 'fgr_as_export' => 1 ] ), 'fgr_antispam_export' ) ); ?>" class="button" style="float:right">CSV exportieren (<?php echo (int) $count; ?>)</a>
+            </form>
+
+            <form method="post">
+                <?php wp_nonce_field( 'fgr_antispam', 'fgr_as_nonce' ); ?>
+                <input type="hidden" name="fgr_as_action" value="verdict">
+                <?php foreach ( $args as $k => $v ) : ?><input type="hidden" name="<?php echo esc_attr( 'verdict' === $k ? 'verdict_filter' : $k ); ?>" value="<?php echo esc_attr( (string) $v ); ?>"><?php endforeach; ?>
+                <p>
+                    <button type="submit" name="verdict" value="spam" class="button">Markierte: Spam</button>
+                    <button type="submit" name="verdict" value="ham" class="button">Markierte: kein Spam</button>
+                    <button type="submit" name="verdict" value="reset" class="button">Bewertung zurücksetzen</button>
+                    <span class="fgr-as-muted" style="margin-left:12px"><?php echo (int) $count; ?> Einträge<?php echo $pages > 1 ? ', Seite ' . (int) $page . ' von ' . (int) $pages : ''; ?></span>
+                </p>
+                <table class="widefat striped">
+                    <thead><tr><td class="check-column"><input type="checkbox" onclick="document.querySelectorAll('.fgr-as-id').forEach(function(c){c.checked=this.checked}.bind(this))"></td><th style="width:115px">Zeit</th><th>Formular</th><th>Ergebnis</th><th>Bewertung</th><th>Auszug</th><th style="width:170px">Messwerte</th><th style="width:60px">IP</th></tr></thead>
+                    <tbody>
+                    <?php if ( ! $entries ) : ?><tr><td colspan="8" class="fgr-as-muted">Keine Einträge.</td></tr><?php endif; ?>
+                    <?php foreach ( $entries as $e ) : ?>
+                        <tr<?php echo 'passed' === $e['result'] && 'spam' === $e['verdict'] ? ' class="is-slipped"' : ''; ?>>
+                            <th class="check-column"><input type="checkbox" class="fgr-as-id" name="ids[]" value="<?php echo (int) $e['id']; ?>"></th>
+                            <td><?php echo esc_html( self::fmt( (int) strtotime( $e['created_at'] . ' UTC' ) ) ); ?></td>
+                            <td><?php echo esc_html( FGR_AS_Log::form_title( (int) $e['form_id'] ) ); ?></td>
+                            <td><span class="fgr-as-badge r-<?php echo esc_attr( $e['result'] ); ?>"><?php echo 'passed' === $e['result'] ? 'durchgelassen' : 'blockiert'; ?></span>
+                                <?php if ( 'blocked' === $e['result'] ) : ?><br><span class="fgr-as-muted" style="font-size:12px" title="<?php echo esc_attr( FGR_AS_Log::RULES[ $e['rule'] ] ?? '' ); ?>"><?php echo esc_html( $e['rule'] ); ?></span><?php endif; ?></td>
+                            <td><?php echo '' === $e['verdict'] ? '<span class="fgr-as-muted">–</span>' : '<span class="fgr-as-badge v-' . esc_attr( $e['verdict'] ) . '">' . esc_html( FGR_AS_Log::VERDICTS[ $e['verdict'] ] ?? '' ) . '</span>'; ?></td>
+                            <td class="fgr-as-excerpt"><?php echo '' === $e['excerpt'] ? '<span class="fgr-as-muted">(kein Text)</span>' : esc_html( $e['excerpt'] ); ?></td>
+                            <td style="font-size:12px"><?php echo esc_html( FGR_AS_Log::signals_label( (string) $e['signals'] ) ); ?></td>
+                            <td><code title="gleiche Zeichen = gleiche IP"><?php echo esc_html( substr( $e['ip_hash'], 0, 6 ) ); ?></code></td>
+                        </tr>
+                    <?php endforeach; ?>
+                    </tbody>
+                </table>
+            </form>
+            <?php if ( $pages > 1 ) : ?>
+                <p><?php for ( $i = 1; $i <= $pages; $i++ ) : ?>
+                    <?php if ( $i === $page ) : ?><strong style="margin-right:8px"><?php echo (int) $i; ?></strong><?php else : ?><a style="margin-right:8px" href="<?php echo esc_url( self::url( $args + [ 'paged' => $i ] ) . '#fgr-as-entries' ); ?>"><?php echo (int) $i; ?></a><?php endif; ?>
+                <?php endfor; ?></p>
+            <?php endif; ?>
+            <p class="description">Durchgelassene Einträge, die Spam sind, als „Spam“ markieren – sie zählen dann als durchgerutschter Spam und liefern Wortvorschläge. Blockierte Einträge, die echte Anfragen waren, als „kein Spam“ markieren (Fehlalarm) und die Regel oder Sperrliste prüfen.</p>
+        </div>
+        <?php
+    }
+
+    private function render_suggestions(): void {
+        $sugg = FGR_AS_Log::suggestions( gmdate( 'Y-m-d', time() - 364 * DAY_IN_SECONDS ), gmdate( 'Y-m-d' ) );
+        ?>
+        <div class="fgr-as-box">
+            <h2>Wortvorschläge für die zentrale Liste</h2>
+            <p class="description">Wörter und Wortpaare, die in mindestens zwei Spam-Einträgen (blockiert oder als Spam bewertet) vorkommen, aber in keiner durchgelassenen oder als „kein Spam“ bewerteten Einsendung und noch nicht in der Sperrliste stehen. Vor dem Aufnehmen prüfen: Die Liste sucht Wortteile, ein Begriff darf keine harmlosen Wörter treffen.</p>
+            <?php if ( ! $sugg ) : ?>
+                <p class="fgr-as-muted">Noch keine Vorschläge – dafür braucht es mehr protokollierten Spam.</p>
+            <?php else : ?>
+                <p><?php foreach ( $sugg as $s ) : ?><code style="display:inline-block;margin:0 6px 6px 0"><?php echo esc_html( $s['term'] ); ?> <span class="fgr-as-muted">×<?php echo (int) $s['spam']; ?></span></code><?php endforeach; ?></p>
+            <?php endif; ?>
+        </div>
+        <?php
+    }
+
+    // ── Einstellungen ────────────────────────────────────────────────────────
+
+    private function render_settings(): void {
+        $c       = FGR_AS_Config::all();
+        $central = FGR_AS_Blocklist::central();
+        $lock    = function ( string $key ): string {
+            return FGR_AS_Config::locked( $key ) ? ' disabled title="festgelegt in der wp-config.php (' . esc_attr( FGR_AS_Config::constant( $key ) ) . ')"' : '';
+        };
+        $logging = array_filter( [ $c['reporting'] ? 'blockierte' : '', $c['log_passed'] ? 'durchgelassene' : '' ] );
+        ?>
         <p>Schützt die Contact-Form-7-Formulare dieser Seite vor Spam, komplett auf diesem Server, ohne externe Dienste. Diese Seite sehen nur Administratoren mit einer @fgr.design-Adresse.</p>
 
         <div class="fgr-as-box">
             <h2>Status</h2>
             <p><?php echo defined( 'WPCF7_VERSION' ) ? '<span class="fgr-as-ok">✓ Contact Form 7 ' . esc_html( WPCF7_VERSION ) . ' aktiv</span>' : '<span class="fgr-as-warn">✗ Contact Form 7 ist nicht aktiv – die Formularprüfung ruht. Die zentrale Liste gilt trotzdem für Kommentare.</span>'; ?>
                 · Schutz <?php echo $c['enabled'] ? '<span class="fgr-as-ok">an</span>' : '<span class="fgr-as-warn">aus</span>'; ?>
-                · Protokoll <?php echo $c['reporting'] ? '<span class="fgr-as-ok">an</span> (' . (int) $c['retention'] . ' Tage)' : '<span class="fgr-as-muted">aus</span>'; ?></p>
+                · Protokoll <?php echo $logging ? '<span class="fgr-as-ok">an</span> (' . esc_html( implode( ' + ', $logging ) ) . ', ' . (int) $c['retention'] . ' Tage)' : '<span class="fgr-as-muted">aus</span>'; ?></p>
             <p>Zentrale Liste: <?php if ( ! $c['central'] ) : ?><span class="fgr-as-muted">ausgeschaltet</span><?php else : ?><strong><?php echo count( $central['terms'] ); ?> Begriffe</strong>, zuletzt geladen <?php echo esc_html( self::fmt( (int) $central['fetched'] ) ); ?><?php endif; ?>
                 <?php if ( $c['central'] && '' !== $central['error'] ) : ?><br><span class="fgr-as-warn">Letzter Abruf (<?php echo esc_html( self::fmt( (int) $central['checked'] ) ); ?>) fehlgeschlagen: <?php echo esc_html( rtrim( $central['error'], '.' ) ); ?>. Es gilt die zuletzt geladene Liste.</span><?php endif; ?></p>
             <p>Zeitstempel für die Zeitprüfung: <span id="fgr-as-selftest" class="fgr-as-muted">wird geprüft …</span></p>
@@ -149,21 +425,21 @@ class FGR_AS_Admin {
                     <p class="description">Namen der CF7-Felder, mehrere mit Komma. Felder in den Formularen dieser Seite: <?php echo esc_html( implode( ', ', self::form_fields() ) ?: '–' ); ?></p></td></tr>
                 <tr><th><label for="fgr-as-msg">Hinweis bei Ablehnung</label></th><td><textarea id="fgr-as-msg" name="message" rows="2" class="large-text"<?php echo $lock( 'message' ); ?> placeholder="leer = Spam-Meldung des Formulars"><?php echo esc_textarea( $c['message'] ); ?></textarea>
                     <p class="description">Sollte einen anderen Kontaktweg nennen, z. B. „Ihre Nachricht konnte nicht gesendet werden. Bitte schreiben Sie uns an info@… oder rufen Sie an.“</p></td></tr>
-                <tr><th>Protokoll</th><td><label><input type="checkbox" name="reporting" value="1" <?php checked( $c['reporting'] ); echo $lock( 'reporting' ); ?>> abgewehrte Einsendungen protokollieren</label><br>
+                <tr><th>Protokoll</th><td><label><input type="checkbox" name="reporting" value="1" <?php checked( $c['reporting'] ); echo $lock( 'reporting' ); ?>> blockierte Einsendungen protokollieren</label><br>
+                    <label><input type="checkbox" name="log_passed" value="1" <?php checked( $c['log_passed'] ); echo $lock( 'log_passed' ); ?>> durchgelassene Einsendungen protokollieren</label> <span class="description">– um durchgerutschten Spam zu finden</span><br>
                     Einzeleinträge <input type="number" name="retention" min="1" max="30" value="<?php echo (int) $c['retention']; ?>" class="small-text"<?php echo $lock( 'retention' ); ?>> Tage aufbewahren (1–30)
-                    <p class="description">Gespeichert werden Zeit, Formular, Grund, IP nur als Hash und höchstens 200 Zeichen Text ohne E-Mail-Adressen und Telefonnummern. Dazu Tageszähler ohne Personenbezug für 12 Monate. Ohne Haken wird nichts gespeichert.</p></td></tr>
+                    <p class="description">Gespeichert werden Zeit, Formular, Ergebnis, Grund, IP nur als Hash, Messwerte (Sekunden bis zum Absenden, Links, Länge, fremde Zeichen) und höchstens 200 Zeichen Text ohne E-Mail-Adressen und Telefonnummern – bei durchgelassenen Einsendungen nur der Nachrichtentext, keine Namen oder anderen Felder. Dazu Tageszähler ohne Personenbezug für 12 Monate. Ohne Haken wird nichts gespeichert.</p>
+                    <p class="description"><strong>Durchgelassene Einsendungen sind echte Anfragen:</strong> vor dem Einschalten mit dem Datenschutzbeauftragten abstimmen und die Datenschutzerklärung anpassen (Textbaustein unten).</p></td></tr>
             </table>
             <?php submit_button( 'Einstellungen speichern' ); ?>
         </form>
 
         <?php $this->render_test(); ?>
-        <?php $this->render_stats( $c ); ?>
 
         <div class="fgr-as-box">
             <h2>Textbaustein für die Datenschutzerklärung</h2>
-            <p class="description">Vorschlag, keine Rechtsberatung – die endgültige Fassung prüft der Datenschutzbeauftragte.</p>
-            <textarea readonly rows="7" class="large-text" onclick="this.select()">Schutz vor Spam in Kontaktformularen
-Zum Schutz vor missbräuchlicher Nutzung unserer Kontaktformulare (Spam) prüfen wir eingehende Nachrichten automatisiert auf typische Spam-Merkmale, z. B. Links, bestimmte Begriffe, die Ausfüllzeit und ein für Menschen unsichtbares Prüffeld. Die Prüfung findet ausschließlich auf unserem eigenen Server statt; es werden keine Daten an Dritte übermittelt. <?php echo $c['reporting'] ? 'Als Spam abgewiesene Einsendungen protokollieren wir zur Kontrolle der Prüfregeln für ' . (int) $c['retention'] . ' Tage in gekürzter Form (Zeitpunkt, Grund, IP-Adresse nur als nicht rückrechenbarer Hash, Textauszug ohne E-Mail-Adressen und Telefonnummern) und löschen sie danach automatisch. ' : ''; ?>Rechtsgrundlage ist unser berechtigtes Interesse am Schutz vor missbräuchlicher Nutzung (Art. 6 Abs. 1 lit. f DSGVO).</textarea>
+            <p class="description">Vorschlag passend zu den aktuellen Einstellungen, keine Rechtsberatung – die endgültige Fassung prüft der Datenschutzbeauftragte.</p>
+            <textarea readonly rows="8" class="large-text" onclick="this.select()"><?php echo esc_textarea( self::privacy_text( $c ) ); ?></textarea>
         </div>
 
         <script>
@@ -183,8 +459,16 @@ Zum Schutz vor missbräuchlicher Nutzung unserer Kontaktformulare (Spam) prüfen
                 .catch( function ( e ) { out.textContent = '✗ nicht abrufbar (' + e.message + ') – mit aktiver Zeitprüfung würde jede Anfrage abgelehnt. Zeitprüfung auf 0 stellen oder Sperre prüfen.'; out.className = 'fgr-as-warn'; } );
         } )();
         </script>
-        </div>
         <?php
+    }
+
+    private static function privacy_text( array $c ): string {
+        $text = "Schutz vor Spam in Kontaktformularen\nZum Schutz vor missbräuchlicher Nutzung unserer Kontaktformulare (Spam) prüfen wir eingehende Nachrichten automatisiert auf typische Spam-Merkmale, z. B. Links, bestimmte Begriffe, die Ausfüllzeit und ein für Menschen unsichtbares Prüffeld. Die Prüfung findet ausschließlich auf unserem eigenen Server statt; es werden keine Daten an Dritte übermittelt.";
+        if ( $c['reporting'] || $c['log_passed'] ) {
+            $what  = $c['reporting'] && $c['log_passed'] ? 'abgewiesene und angenommene Einsendungen' : ( $c['reporting'] ? 'als Spam abgewiesene Einsendungen' : 'angenommene Einsendungen' );
+            $text .= ' Zur Kontrolle und Verbesserung der Prüfregeln protokollieren wir ' . $what . ' für ' . (int) $c['retention'] . ' Tage in gekürzter Form (Zeitpunkt, Formular, Prüfergebnis, technische Merkmale wie die Ausfüllzeit, IP-Adresse nur als nicht rückrechenbarer Hash und ein Auszug des Nachrichtentextes von höchstens 200 Zeichen ohne E-Mail-Adressen und Telefonnummern) und löschen sie danach automatisch.';
+        }
+        return $text . ' Rechtsgrundlage ist unser berechtigtes Interesse am Schutz vor missbräuchlicher Nutzung (Art. 6 Abs. 1 lit. f DSGVO).';
     }
 
     /** Feldnamen aller CF7-Formulare der Seite (Hilfe für die Zuordnung) */
@@ -218,57 +502,11 @@ Zum Schutz vor missbräuchlicher Nutzung unserer Kontaktformulare (Spam) prüfen
             </form>
             <?php if ( '' !== $text ) :
                 $field = FGR_AS_Config::lines( FGR_AS_Config::get( 'message_fields' ), true )[0] ?? 'your-message';
-                $rule  = self::test_rule( $text, $field );
+                $rule  = FGR_AS_Rules::evaluate( [ $field => $text ], [], null, [ 'min_seconds' => 0, 'honeypot' => false ] );
                 ?>
                 <p><?php echo '' === $rule ? '<strong class="fgr-as-ok">✓ würde durchgehen</strong>' : '<strong class="fgr-as-warn">✗ würde abgelehnt: ' . esc_html( FGR_AS_Log::RULES[ $rule ] ?? $rule ) . '</strong>'; ?>
                     <?php if ( 'blocklist' === $rule ) : ?>(Begriff: <code><?php echo esc_html( FGR_AS_Blocklist::match( $text, FGR_AS_Blocklist::terms() ) ); ?></code>)<?php endif; ?></p>
             <?php endif; ?>
-        </div>
-        <?php
-    }
-
-    private static function test_rule( string $text, string $field ): string {
-        return FGR_AS_Rules::evaluate( [ $field => $text ], [], null, [ 'min_seconds' => 0, 'honeypot' => false ] );
-    }
-
-    private function render_stats( array $c ): void {
-        $to   = gmdate( 'Y-m-d' );
-        $from = gmdate( 'Y-m-d', time() - 29 * DAY_IN_SECONDS );
-        $rules = FGR_AS_Log::counts( $from, $to, 0, 'rule' );
-        $forms = FGR_AS_Log::counts( $from, $to, 0, 'form_id' );
-        $total = array_sum( array_column( $rules, 'hits' ) );
-        ?>
-        <div class="fgr-as-box">
-            <h2>Abgewehrt in den letzten 30 Tagen: <?php echo (int) $total; ?></h2>
-            <?php if ( ! $c['reporting'] && ! $total ) : ?>
-                <p class="fgr-as-muted">Das Protokoll ist aus, deshalb gibt es keine Zahlen.</p>
-            <?php else : ?>
-                <div style="display:flex;gap:24px;flex-wrap:wrap">
-                    <table class="widefat striped" style="max-width:520px"><thead><tr><th>Grund</th><th style="text-align:right">Anzahl</th></tr></thead><tbody>
-                        <?php foreach ( $rules as $r ) : ?><tr><td><?php echo esc_html( FGR_AS_Log::RULES[ $r['rule'] ] ?? $r['rule'] ); ?></td><td style="text-align:right"><?php echo (int) $r['hits']; ?></td></tr><?php endforeach; ?>
-                    </tbody></table>
-                    <table class="widefat striped" style="max-width:420px"><thead><tr><th>Formular</th><th style="text-align:right">Anzahl</th></tr></thead><tbody>
-                        <?php foreach ( $forms as $r ) : ?><tr><td><?php echo esc_html( FGR_AS_Log::form_title( (int) $r['form_id'] ) ); ?></td><td style="text-align:right"><?php echo (int) $r['hits']; ?></td></tr><?php endforeach; ?>
-                    </tbody></table>
-                </div>
-            <?php endif; ?>
-            <?php if ( $c['reporting'] ) :
-                $entries = FGR_AS_Log::entries( gmdate( 'Y-m-d', time() - $c['retention'] * DAY_IN_SECONDS ), $to, 0, 100 );
-                ?>
-                <h3>Letzte Einträge</h3>
-                <?php if ( ! $entries ) : ?><p class="fgr-as-muted">Noch keine.</p><?php else : ?>
-                <table class="widefat striped"><thead><tr><th style="width:120px">Zeit</th><th>Formular</th><th>Grund</th><th>Auszug</th><th style="width:90px">IP-Hash</th></tr></thead><tbody>
-                    <?php foreach ( $entries as $e ) : ?>
-                        <tr><td><?php echo esc_html( self::fmt( strtotime( $e['created_at'] . ' UTC' ) ) ); ?></td>
-                            <td><?php echo esc_html( FGR_AS_Log::form_title( (int) $e['form_id'] ) ); ?></td>
-                            <td><?php echo esc_html( $e['rule'] ); ?></td>
-                            <td class="fgr-as-excerpt"><?php echo esc_html( $e['excerpt'] ); ?></td>
-                            <td><code title="gleiche Zeichen = gleiche IP"><?php echo esc_html( substr( $e['ip_hash'], 0, 8 ) ); ?></code></td></tr>
-                    <?php endforeach; ?>
-                </tbody></table>
-                <?php endif; ?>
-            <?php endif; ?>
-            <p class="description">Auswertung auch per WP-CLI: <code>wp fgr-spam report --from=2026-11-01 --format=csv</code></p>
         </div>
         <?php
     }

@@ -42,19 +42,55 @@ class FGR_AS_CLI {
      * Einzeleinträge des Protokolls (nur innerhalb der Aufbewahrungsfrist).
      *
      * [--from=<datum>]
+     * : Beginn (JJJJ-MM-TT), Standard: vor 30 Tagen.
+     *
      * [--to=<datum>]
+     * : Ende (JJJJ-MM-TT), Standard: heute.
+     *
      * [--form=<id>]
+     * : nur dieses CF7-Formular.
+     *
+     * [--result=<ergebnis>]
+     * : blocked oder passed.
+     *
+     * [--verdict=<bewertung>]
+     * : spam, ham oder none.
+     *
      * [--limit=<anzahl>]
+     * : höchstens so viele Einträge, Standard 100.
+     *
      * [--format=<format>]
+     * : table (Standard), csv, json.
      */
     public function entries( $args, $assoc ) {
         list( $from, $to ) = self::range( $assoc );
-        $rows = FGR_AS_Log::entries( $from, $to, (int) ( $assoc['form'] ?? 0 ), (int) ( $assoc['limit'] ?? 100 ) );
+        $rows = FGR_AS_Log::entries( [
+            'from'    => $from,
+            'to'      => $to,
+            'form'    => (int) ( $assoc['form'] ?? 0 ),
+            'result'  => $assoc['result'] ?? '',
+            'verdict' => $assoc['verdict'] ?? '',
+        ], (int) ( $assoc['limit'] ?? 100 ) );
         if ( ! $rows ) {
             WP_CLI::log( 'Keine Einträge.' );
             return;
         }
         WP_CLI\Utils\format_items( $assoc['format'] ?? 'table', $rows, array_keys( $rows[0] ) );
+    }
+
+    /**
+     * Wortvorschläge für die zentrale Liste aus dem Protokoll (letzte 12 Monate).
+     *
+     * [--limit=<anzahl>]
+     * : höchstens so viele Vorschläge, Standard 25.
+     */
+    public function suggest( $args, $assoc ) {
+        $rows = FGR_AS_Log::suggestions( gmdate( 'Y-m-d', time() - 364 * DAY_IN_SECONDS ), gmdate( 'Y-m-d' ), (int) ( $assoc['limit'] ?? 25 ) );
+        if ( ! $rows ) {
+            WP_CLI::log( 'Noch keine Vorschläge.' );
+            return;
+        }
+        WP_CLI\Utils\format_items( 'table', $rows, [ 'term', 'spam' ] );
     }
 
     /**

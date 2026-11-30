@@ -32,27 +32,32 @@ Die Admin-Seite prüft beim Öffnen, ob der Zeitstempel abrufbar ist. Ist er es 
 
 ## Protokoll (optional, Standard aus)
 
-Mit Haken „abgewehrte Einsendungen protokollieren“:
+Zwei Schalter: **blockierte Einsendungen** und **durchgelassene Einsendungen** protokollieren (ab v1.1.0). Durchgelassene zu protokollieren zeigt Spam, der durch die Regeln gerutscht ist, ohne dass der Kunde ihn melden muss – das sind aber echte Anfragen, also vorher mit dem Datenschutzbeauftragten abstimmen.
 
-- `{prefix}fgr_spamlog`: Zeit (UTC), Formular, Regel, IP als HMAC-Hash, Textauszug (max. 200 Zeichen, E-Mail-Adressen und Telefonnummern ersetzt). Gelöscht nach 1–30 Tagen (Standard 14) per täglichem WP-Cron.
-- `{prefix}fgr_spamcount`: Tageszähler je Formular und Regel ohne Personenbezug, 12 Monate.
+- `{prefix}fgr_spamlog`: Zeit (UTC), Formular, Ergebnis (`blocked`/`passed`), Regel, Bewertung durch FGR (`spam`/`ham`), IP als HMAC-Hash, Textauszug (max. 200 Zeichen, E-Mail-Adressen und Telefonnummern ersetzt), Messwerte als JSON (`secs` bis zum Absenden, `links`, `len`, `script`, `latin_ratio`, `honeypot`). Gelöscht nach 1–30 Tagen (Standard 14) per täglichem WP-Cron.
+- Auszug: die Nachrichtenfelder; ohne Nachrichtenfeld die mehrzeiligen Felder des Formulars. Bei durchgelassenen Einsendungen **nur** diese, keine Namen, Firmen oder anderen Felder. Bei blockierten notfalls alle Textfelder außer Name und E-Mail.
+- `{prefix}fgr_spamcount`: Tageszähler je Formular und Regel (durchgelassen = Regel `passed`) ohne Personenbezug, 12 Monate.
 
-Ohne Haken wird nichts gespeichert. Beim Abschalten bleiben vorhandene Daten bis zur Frist.
+Ohne Haken wird nichts gespeichert. Beim Abschalten bleiben vorhandene Daten bis zur Frist. Das Update von v1.0.0 ergänzt die Spalten per `dbDelta` (Option `fgr_antispam_db` = 2), vorhandene Einträge gelten als blockiert.
 
 ## Backend und Zugriff
 
-*FGR Plugins → Antispam*: Status (CF7, zentrale Liste, Zeitstempel-Selbsttest), Einstellungen, Text testen, Statistik der letzten 30 Tage, letzte Protokolleinträge, Textbaustein für die Datenschutzerklärung.
+*FGR Plugins → Antispam*, zwei Reiter:
+
+- **Auswertung**: Zeitraum (7/30/90 Tage, 12 Monate), Kennzahlen (Einsendungen, blockiert mit Quote, durchgelassen, nicht bewertet, durchgerutschter Spam, Fehlalarme), Verlauf pro Tag, Gründe und Formulare (verlinkt auf den Filter), Protokoll mit Filtern (Ergebnis, Bewertung, Grund, Formular, Suchtext), Einträge als „Spam“/„kein Spam“ markieren (durchgerutschter Spam wird gelb hervorgehoben), CSV-Export (Semikolon, UTF-8 mit BOM, Formelschutz), **Wortvorschläge**: Wörter und Wortpaare aus mindestens zwei Spam-Einträgen, die in keiner durchgelassenen oder als „kein Spam“ bewerteten Einsendung vorkommen und noch nicht in der Sperrliste stehen.
+- **Einstellungen**: Status (CF7, zentrale Liste, Zeitstempel-Selbsttest), Einstellungen, Text testen, Textbaustein für die Datenschutzerklärung (passt sich den Protokoll-Schaltern an).
 
 Sichtbar nur für Administratoren mit einer `@fgr.design`-Adresse (Filter `fgr_antispam_can_manage`). Andere Administratoren sehen nur einen Hinweis, ihre POSTs werden ignoriert. Das ist ein Sichtschutz, keine Sicherheitsgrenze: Ein Administrator kann ohnehin Benutzer anlegen und Plugins bearbeiten.
 
-Jede Einstellung lässt sich in der `wp-config.php` festlegen, z. B. `define( 'FGR_ANTISPAM_MAX_LINKS', 2 );` (Schlüssel in Großbuchstaben mit Präfix `FGR_ANTISPAM_`: `ENABLED`, `CENTRAL`, `CENTRAL_URL`, `EXCEPTIONS`, `MAX_LINKS`, `BLOCK_SCRIPTS`, `MIN_LENGTH`, `MIN_SECONDS`, `HONEYPOT`, `NAME_FIELDS`, `MESSAGE_FIELDS`, `MESSAGE`, `REPORTING`, `RETENTION`). Das Feld ist dann im Backend gesperrt.
+Jede Einstellung lässt sich in der `wp-config.php` festlegen, z. B. `define( 'FGR_ANTISPAM_MAX_LINKS', 2 );` (Schlüssel in Großbuchstaben mit Präfix `FGR_ANTISPAM_`: `ENABLED`, `CENTRAL`, `CENTRAL_URL`, `EXCEPTIONS`, `MAX_LINKS`, `BLOCK_SCRIPTS`, `MIN_LENGTH`, `MIN_SECONDS`, `HONEYPOT`, `NAME_FIELDS`, `MESSAGE_FIELDS`, `MESSAGE`, `REPORTING`, `LOG_PASSED`, `RETENTION`). Das Feld ist dann im Backend gesperrt.
 
 ## WP-CLI
 
 | Befehl | Zweck |
 |---|---|
 | `wp fgr-spam report [--from=JJJJ-MM-TT] [--to=…] [--form=<id>] [--by=rule\|form_id\|day\|all] [--format=table\|csv\|json]` | Tageszähler auswerten |
-| `wp fgr-spam entries [--from=…] [--to=…] [--form=<id>] [--limit=100]` | Einzeleinträge |
+| `wp fgr-spam entries [--from=…] [--to=…] [--form=<id>] [--result=blocked\|passed] [--verdict=spam\|ham\|none] [--limit=100] [--format=…]` | Einzeleinträge |
+| `wp fgr-spam suggest [--limit=25]` | Wortvorschläge für die zentrale Liste |
 | `wp fgr-spam refresh` | zentrale Liste neu laden |
 | `wp fgr-spam test "<text>" [--name=<name>]` | Text gegen die Regeln prüfen |
 

@@ -24,7 +24,8 @@ class FGR_AS_Config {
         'name_fields'    => 'your-name',   // mehrere mit Komma
         'message_fields' => 'your-message',
         'message'        => '',            // eigener Hinweis bei Ablehnung (leer = Text des Formulars)
-        'reporting'      => false,
+        'reporting'      => false,         // blockierte Einsendungen protokollieren
+        'log_passed'     => false,         // durchgelassene Einsendungen protokollieren (nur Nachrichtentext)
         'retention'      => 14,            // Tage, 1–30
     ];
 
