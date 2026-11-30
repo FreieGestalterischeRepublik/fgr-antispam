@@ -2,7 +2,7 @@
 /**
  * Plugin Name:  FGR Antispam
  * Description:  Ein Plugin der Freien Gestalterischen Republik. Schützt Contact-Form-7-Formulare vor Spam, komplett lokal ohne externe Dienste: zentrale Wortliste, Link-, Zeichensatz-, Längen- und Zeitprüfung, Honeypot, optionales Spam-Protokoll.
- * Version:      1.1.1
+ * Version:      1.2.0
  * Author:       Freie Gestalterische Republik
  * Author URI:   https://fgr.design
  * License:      GPL-2.0-or-later
@@ -13,7 +13,7 @@
 
 defined( 'ABSPATH' ) || exit;
 
-define( 'FGR_AS_VERSION', '1.1.1' );
+define( 'FGR_AS_VERSION', '1.2.0' );
 define( 'FGR_AS_FILE', __FILE__ );
 define( 'FGR_AS_DIR', plugin_dir_path( __FILE__ ) );
 define( 'FGR_AS_URL', plugin_dir_url( __FILE__ ) );
@@ -152,6 +152,7 @@ require_once FGR_AS_DIR . 'includes/class-fgr-as-config.php';
 require_once FGR_AS_DIR . 'includes/class-fgr-as-blocklist.php';
 require_once FGR_AS_DIR . 'includes/class-fgr-as-log.php';
 require_once FGR_AS_DIR . 'includes/class-fgr-as-rules.php';
+require_once FGR_AS_DIR . 'includes/class-fgr-as-hub.php';
 
 register_activation_hook( __FILE__, [ 'FGR_AS_Log', 'install' ] );
 register_deactivation_hook( __FILE__, function () {
@@ -161,6 +162,7 @@ register_deactivation_hook( __FILE__, function () {
 
 FGR_AS_Blocklist::init(); // zentrale Liste an die WP-Sperrliste hängen (auch ohne CF7: gilt für Kommentare)
 FGR_AS_Log::init();       // Tabellen bei Updates nachziehen, tägliches Aufräumen
+FGR_AS_Hub::init();       // Zentrale der Wortliste – nur mit define( 'FGR_ANTISPAM_HUB', true ) (fgr.design)
 
 add_action( 'plugins_loaded', function () {
     // Prüfungen nur, wenn Contact Form 7 aktiv ist

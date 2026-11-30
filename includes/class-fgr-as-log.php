@@ -10,10 +10,14 @@ defined( 'ABSPATH' ) || exit;
  *   („spam“/„ham“). Gelöscht nach der Aufbewahrungsfrist (1–30 Tage, Standard 14).
  * - {prefix}fgr_spamcount: Tageszähler je Formular und Regel (durchgelassen = Regel „passed“) ohne
  *   Personenbezug, 12 Monate.
+ * - {prefix}fgr_spamterms: Häufigkeit von Wörtern und Wortpaaren aus Spam (blockiert und nicht als „kein Spam“
+ *   bewertet, oder als Spam bewertet), ohne Bezug zur Einsendung, 12 Monate seit dem letzten Vorkommen.
+ *   Grundlage der Wortvorschläge für die zentrale Liste.
  */
 class FGR_AS_Log {
 
-    const DB_VERSION = '2';
+    const DB_VERSION = '3';
+    const IGNORED    = 'fgr_antispam_ignored';
     const DB_OPTION  = 'fgr_antispam_db';
     const CRON       = 'fgr_antispam_daily';
     const COUNT_DAYS = 365;
@@ -53,11 +57,13 @@ class FGR_AS_Log {
 
     public static function table( string $name = 'log' ): string {
         global $wpdb;
-        return $wpdb->prefix . ( 'log' === $name ? 'fgr_spamlog' : 'fgr_spamcount' );
+        $map = [ 'log' => 'fgr_spamlog', 'count' => 'fgr_spamcount', 'terms' => 'fgr_spamterms' ];
+        return $wpdb->prefix . ( $map[ $name ] ?? 'fgr_spamlog' );
     }
 
     public static function install(): void {
         global $wpdb;
+        $before = (int) get_option( self::DB_OPTION, 0 );
         require_once ABSPATH . 'wp-admin/includes/upgrade.php';
         $charset = $wpdb->get_charset_collate();
         dbDelta( 'CREATE TABLE ' . self::table() . " (
@@ -82,7 +88,41 @@ class FGR_AS_Log {
   hits int(10) unsigned NOT NULL DEFAULT 0,
   PRIMARY KEY  (day,form_id,rule)
 ) $charset;" );
+        dbDelta( 'CREATE TABLE ' . self::table( 'terms' ) . " (
+  term varchar(100) NOT NULL,
+  hits int(10) unsigned NOT NULL DEFAULT 0,
+  last_seen date NOT NULL,
+  PRIMARY KEY  (term),
+  KEY hits (hits)
+) $charset;" );
+        // Worthäufigkeiten einmalig aus dem vorhandenen Protokoll nachtragen
+        if ( $before > 0 && $before < 3 ) {
+            foreach ( $wpdb->get_results( 'SELECT excerpt, created_at FROM ' . self::table() . " WHERE (result = 'blocked' AND verdict <> 'ham') OR verdict = 'spam'", ARRAY_A ) as $r ) {
+                self::bump_terms( $r['excerpt'], 1, substr( $r['created_at'], 0, 10 ) );
+            }
+        }
         update_option( self::DB_OPTION, self::DB_VERSION, false );
+    }
+
+    /** Spam im Sinne der Auswertung: blockiert und nicht als „kein Spam“ bewertet, oder als Spam bewertet */
+    private static function is_spam( string $result, string $verdict ): bool {
+        return 'spam' === $verdict || ( 'blocked' === $result && 'ham' !== $verdict );
+    }
+
+    /** Wörter und Wortpaare eines Spam-Auszugs zählen (+1) oder wieder abziehen (−1) */
+    private static function bump_terms( string $excerpt, int $delta, ?string $day = null ): void {
+        global $wpdb;
+        $day = $day ?: gmdate( 'Y-m-d' );
+        foreach ( self::terms_of( $excerpt ) as $t ) {
+            if ( strlen( $t ) > 100 ) {
+                continue;
+            }
+            if ( $delta > 0 ) {
+                $wpdb->query( $wpdb->prepare( 'INSERT INTO ' . self::table( 'terms' ) . ' (term, hits, last_seen) VALUES (%s, %d, %s) ON DUPLICATE KEY UPDATE hits = hits + %d, last_seen = GREATEST(last_seen, %s)', $t, $delta, $day, $delta, $day ) );
+            } else {
+                $wpdb->query( $wpdb->prepare( 'UPDATE ' . self::table( 'terms' ) . ' SET hits = IF(hits > %d, hits - %d, 0) WHERE term = %s', -$delta, -$delta, $t ) );
+            }
+        }
     }
 
     /**
@@ -111,6 +151,9 @@ class FGR_AS_Log {
             'INSERT INTO ' . self::table( 'count' ) . ' (day, form_id, rule, hits) VALUES (%s, %d, %s, 1) ON DUPLICATE KEY UPDATE hits = hits + 1',
             gmdate( 'Y-m-d', $now ), $form_id, $rule
         ) );
+        if ( ! $passed ) {
+            self::bump_terms( self::excerpt( $text ), 1 );
+        }
     }
 
     /** Textauszug: höchstens 200 Zeichen, ohne E-Mail-Adressen und Telefonnummern */
@@ -128,6 +171,7 @@ class FGR_AS_Log {
         $days = FGR_AS_Config::get( 'retention' );
         $wpdb->query( $wpdb->prepare( 'DELETE FROM ' . self::table() . ' WHERE created_at < %s', gmdate( 'Y-m-d H:i:s', time() - $days * DAY_IN_SECONDS ) ) );
         $wpdb->query( $wpdb->prepare( 'DELETE FROM ' . self::table( 'count' ) . ' WHERE day < %s', gmdate( 'Y-m-d', time() - self::COUNT_DAYS * DAY_IN_SECONDS ) ) );
+        $wpdb->query( $wpdb->prepare( 'DELETE FROM ' . self::table( 'terms' ) . ' WHERE hits = 0 OR last_seen < %s', gmdate( 'Y-m-d', time() - self::COUNT_DAYS * DAY_IN_SECONDS ) ) );
     }
 
     // ── Auswertung ───────────────────────────────────────────────────────────
@@ -220,46 +264,119 @@ class FGR_AS_Log {
             return 0;
         }
         $in = implode( ',', $ids );
+        // Worthäufigkeiten nachziehen, wenn ein Eintrag dadurch zu Spam wird oder kein Spam mehr ist
+        // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+        foreach ( $wpdb->get_results( 'SELECT result, verdict, excerpt FROM ' . self::table() . " WHERE id IN ($in)", ARRAY_A ) as $r ) {
+            $was = self::is_spam( $r['result'], $r['verdict'] );
+            $now = self::is_spam( $r['result'], $verdict );
+            if ( $was !== $now ) {
+                self::bump_terms( $r['excerpt'], $now ? 1 : -1 );
+            }
+        }
         // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
         return (int) $wpdb->query( $wpdb->prepare( 'UPDATE ' . self::table() . " SET verdict = %s WHERE id IN ($in)", $verdict ) );
     }
 
     /**
-     * Wortvorschläge für die Sperrliste: Wörter und Wortpaare, die in als Spam bewerteten (und blockierten)
-     * Einträgen häufig vorkommen, aber nie in als „kein Spam“ bewerteten oder unbewerteten durchgelassenen
-     * Einträgen, und die noch nicht in der Sperrliste stehen.
+     * Wortvorschläge für die zentrale Liste aus den dauerhaften Worthäufigkeiten.
      *
-     * @return array<int,array{term:string,spam:int}>
+     * @param array $o min (Mindestanzahl), q (Suchtext), type (all|word|pair), sort (hits|recent|alpha),
+     *                 limit, hide_ham (Wörter aus echten Anfragen ausblenden), ignored (nur ausgeblendete zeigen)
+     * @return array{rows:array<int,array{term:string,hits:int,last_seen:string,ham:int}>,total:int}
      */
-    public static function suggestions( string $from, string $to, int $limit = 25 ): array {
+    public static function suggestions( array $o = [] ): array {
         global $wpdb;
-        $rows = $wpdb->get_results( $wpdb->prepare( 'SELECT result, verdict, excerpt FROM ' . self::table() . ' WHERE created_at BETWEEN %s AND %s', $from . ' 00:00:00', $to . ' 23:59:59' ), ARRAY_A );
-        $spam = [];
-        $good = [];
-        foreach ( $rows as $r ) {
-            $is_spam = 'spam' === $r['verdict'] || ( 'blocked' === $r['result'] && 'ham' !== $r['verdict'] );
-            $terms   = self::terms_of( $r['excerpt'] );
-            foreach ( $terms as $t ) {
-                if ( $is_spam ) {
-                    $spam[ $t ] = ( $spam[ $t ] ?? 0 ) + 1;
-                } else {
-                    $good[ $t ] = true;
-                }
-            }
+        $o = array_merge( [ 'min' => 10, 'q' => '', 'type' => 'all', 'sort' => 'hits', 'limit' => 50, 'hide_ham' => true, 'ignored' => false ], $o );
+        $w = [ $wpdb->prepare( 'hits >= %d', max( 1, (int) $o['min'] ) ) ];
+        if ( '' !== trim( (string) $o['q'] ) ) {
+            $w[] = $wpdb->prepare( 'term LIKE %s', '%' . $wpdb->esc_like( trim( (string) $o['q'] ) ) . '%' );
         }
+        if ( 'word' === $o['type'] ) {
+            $w[] = "term NOT LIKE '% %'";
+        } elseif ( 'pair' === $o['type'] ) {
+            $w[] = "term LIKE '% %'";
+        }
+        $order = [ 'recent' => 'last_seen DESC, hits DESC', 'alpha' => 'term ASC' ][ $o['sort'] ] ?? 'hits DESC, last_seen DESC';
+        // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+        $rows = $wpdb->get_results( 'SELECT term, hits, last_seen FROM ' . self::table( 'terms' ) . ' WHERE ' . implode( ' AND ', $w ) . " ORDER BY $order LIMIT 5000", ARRAY_A );
+
+        $ignored = array_flip( self::ignored() );
         $blocked = FGR_AS_Blocklist::terms();
+        $ham     = self::ham_terms();
         $out     = [];
-        arsort( $spam );
-        foreach ( $spam as $t => $n ) {
-            if ( $n < 2 || isset( $good[ $t ] ) || '' !== FGR_AS_Blocklist::match( $t, $blocked ) ) {
+        foreach ( $rows as $r ) {
+            $t = (string) $r['term'];
+            if ( (bool) $o['ignored'] !== isset( $ignored[ $t ] ) ) {
                 continue;
             }
-            $out[] = [ 'term' => (string) $t, 'spam' => $n ];
-            if ( count( $out ) >= $limit ) {
-                break;
+            if ( ! $o['ignored'] && '' !== FGR_AS_Blocklist::match( $t, $blocked ) ) {
+                continue; // schon durch die Sperrliste abgedeckt
+            }
+            $in_ham = $ham[ $t ] ?? 0;
+            if ( $o['hide_ham'] && $in_ham ) {
+                continue;
+            }
+            $out[] = [ 'term' => $t, 'hits' => (int) $r['hits'], 'last_seen' => (string) $r['last_seen'], 'ham' => (int) $in_ham ];
+        }
+        return [ 'rows' => array_slice( $out, 0, max( 1, (int) $o['limit'] ) ), 'total' => count( $out ) ];
+    }
+
+    /** Wörter aus echten Anfragen im Protokoll (durchgelassen und nicht als Spam bewertet, oder als „kein Spam“ bewertet) */
+    private static function ham_terms(): array {
+        global $wpdb;
+        $out = [];
+        foreach ( $wpdb->get_col( 'SELECT excerpt FROM ' . self::table() . " WHERE (result = 'passed' AND verdict <> 'spam') OR verdict = 'ham'" ) as $excerpt ) {
+            foreach ( self::terms_of( (string) $excerpt ) as $t ) {
+                $out[ $t ] = ( $out[ $t ] ?? 0 ) + 1;
             }
         }
         return $out;
+    }
+
+    /** Treffer der Wörter laut Statistik dieser Seite: [ Wort => Treffer ] (unbekannte fallen weg) */
+    public static function term_hits( array $terms ): array {
+        global $wpdb;
+        $terms = array_values( array_unique( array_filter( array_map( 'strval', $terms ) ) ) );
+        if ( ! $terms ) {
+            return [];
+        }
+        $in  = implode( ',', array_fill( 0, count( $terms ), '%s' ) );
+        $out = [];
+        // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+        foreach ( $wpdb->get_results( $wpdb->prepare( 'SELECT term, hits FROM ' . self::table( 'terms' ) . " WHERE term IN ($in)", $terms ), ARRAY_A ) as $r ) {
+            $out[ $r['term'] ] = (int) $r['hits'];
+        }
+        return $out;
+    }
+
+    const PROPOSED = 'fgr_antispam_proposed';
+
+    /** an die Zentrale vorgeschlagene Wörter: [ Wort => Zeitpunkt ] */
+    public static function proposed(): array {
+        return (array) get_option( self::PROPOSED, [] );
+    }
+
+    public static function mark_proposed( array $terms ): void {
+        $list = self::proposed();
+        foreach ( $terms as $t ) {
+            $list[ (string) $t ] = time();
+        }
+        update_option( self::PROPOSED, array_slice( $list, -2000, null, true ), false );
+    }
+
+    /** ausgeblendete Wortvorschläge */
+    public static function ignored(): array {
+        return array_values( array_filter( array_map( 'strval', (array) get_option( self::IGNORED, [] ) ) ) );
+    }
+
+    public static function set_ignored( array $terms, bool $ignore ): int {
+        $list  = self::ignored();
+        $terms = array_values( array_filter( array_map( function ( $t ) {
+            return substr( trim( wp_strip_all_tags( (string) $t ) ), 0, 100 );
+        }, $terms ) ) );
+        $list = $ignore ? array_values( array_unique( array_merge( $list, $terms ) ) ) : array_values( array_diff( $list, $terms ) );
+        update_option( self::IGNORED, $list, false );
+        return count( $terms );
     }
 
     /** Wörter (ab 4 Buchstaben, ohne Füllwörter) und Wortpaare eines Auszugs, je einmal */

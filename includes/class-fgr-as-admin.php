@@ -89,6 +89,20 @@ class FGR_AS_Admin {
             $back = self::filter_args( wp_unslash( $_POST ) );
             $hash = 'fgr-as-entries';
         }
+        if ( in_array( $action, [ 'propose', 'ignore', 'unignore' ], true ) ) {
+            $terms = array_map( 'sanitize_text_field', (array) wp_unslash( $_POST['terms'] ?? [] ) );
+            if ( ! $terms ) {
+                self::notice( 'Keine Wörter ausgewählt.', 'error' );
+            } elseif ( 'propose' === $action ) {
+                $res = self::propose( $terms );
+                self::notice( $res[0], $res[1] ? 'success' : 'error' );
+            } else {
+                $n = FGR_AS_Log::set_ignored( $terms, 'ignore' === $action );
+                self::notice( $n . ( 'ignore' === $action ? ' Wort/Wörter ausgeblendet.' : ' Wort/Wörter wieder eingeblendet.' ) );
+            }
+            $back = self::sugg_args( wp_unslash( $_POST ) ) + [ 'days' => (int) ( $_POST['days'] ?? 30 ) ];
+            $hash = 'fgr-as-sugg';
+        }
         wp_safe_redirect( self::url( $back ) . ( $hash ? '#' . $hash : '' ) );
         exit;
     }
@@ -381,16 +395,123 @@ class FGR_AS_Admin {
         <?php
     }
 
+    /** Filter der Wortvorschläge aus GET/POST */
+    private static function sugg_filter( array $in ): array {
+        return [
+            'min'      => max( 1, (int) ( $in['s_min'] ?? 10 ) ),
+            'q'        => sanitize_text_field( (string) ( $in['s_q'] ?? '' ) ),
+            'type'     => in_array( $in['s_type'] ?? '', [ 'word', 'pair' ], true ) ? $in['s_type'] : 'all',
+            'sort'     => in_array( $in['s_sort'] ?? '', [ 'recent', 'alpha' ], true ) ? $in['s_sort'] : 'hits',
+            'limit'    => min( 500, max( 10, (int) ( $in['s_limit'] ?? 50 ) ) ),
+            'hide_ham' => ! isset( $in['s_ham'] ) || '1' !== (string) $in['s_ham'],
+            'ignored'  => ! empty( $in['s_ignored'] ),
+        ];
+    }
+
+    /** Filter der Wortvorschläge als URL-Parameter (nur abweichende Werte) */
+    private static function sugg_args( array $in ): array {
+        $f   = self::sugg_filter( $in );
+        $out = [];
+        if ( 10 !== $f['min'] ) { $out['s_min'] = $f['min']; }
+        if ( '' !== $f['q'] ) { $out['s_q'] = $f['q']; }
+        if ( 'all' !== $f['type'] ) { $out['s_type'] = $f['type']; }
+        if ( 'hits' !== $f['sort'] ) { $out['s_sort'] = $f['sort']; }
+        if ( 50 !== $f['limit'] ) { $out['s_limit'] = $f['limit']; }
+        if ( ! $f['hide_ham'] ) { $out['s_ham'] = 1; }
+        if ( $f['ignored'] ) { $out['s_ignored'] = 1; }
+        return $out;
+    }
+
+    /**
+     * Ausgewählte Wörter an die Zentrale (fgr.design) schicken. Dort landen sie als Vorschlag und müssen im
+     * Backend von fgr.design freigegeben werden – die zentrale Liste ändert sich dadurch nicht.
+     *
+     * @return array{0:string,1:bool} Meldung, Erfolg
+     */
+    private static function propose( array $terms ): array {
+        $hub = untrailingslashit( FGR_AS_Config::get( 'hub_url' ) );
+        if ( 'https' !== wp_parse_url( $hub, PHP_URL_SCHEME ) ) {
+            return [ 'Keine gültige Adresse der Zentrale (nur https).', false ];
+        }
+        $found = FGR_AS_Log::term_hits( $terms );
+        if ( ! $found ) {
+            return [ 'Die ausgewählten Wörter sind nicht in der Statistik dieser Seite.', false ];
+        }
+        $response = wp_safe_remote_post( $hub . '/wp-json/fgr-antispam/v1/propose', [
+            'timeout' => 10,
+            'headers' => [ 'Content-Type' => 'application/json' ],
+            'body'    => wp_json_encode( [
+                'source' => (string) wp_parse_url( home_url(), PHP_URL_HOST ),
+                'terms'  => $found, // [ Wort => Treffer ] – nur Wörter aus Spam, keine Einsendungen
+            ] ),
+        ] );
+        $code = is_wp_error( $response ) ? 0 : (int) wp_remote_retrieve_response_code( $response );
+        $body = is_wp_error( $response ) ? [] : (array) json_decode( (string) wp_remote_retrieve_body( $response ), true );
+        if ( 200 !== $code ) {
+            $why = is_wp_error( $response ) ? $response->get_error_message() : ( $body['message'] ?? 'HTTP ' . $code );
+            return [ 'Vorschlag konnte nicht an ' . $hub . ' gesendet werden: ' . $why, false ];
+        }
+        FGR_AS_Log::mark_proposed( array_keys( $found ) );
+        return [ count( $found ) . ' Wort/Wörter an ' . wp_parse_url( $hub, PHP_URL_HOST ) . ' vorgeschlagen. Freigabe dort unter FGR Plugins → Antispam-Zentrale.', true ];
+    }
+
     private function render_suggestions(): void {
-        $sugg = FGR_AS_Log::suggestions( gmdate( 'Y-m-d', time() - 364 * DAY_IN_SECONDS ), gmdate( 'Y-m-d' ) );
+        $sf       = self::sugg_filter( wp_unslash( $_GET ) ); // phpcs:ignore WordPress.Security.NonceVerification
+        $res      = FGR_AS_Log::suggestions( $sf );
+        $proposed = FGR_AS_Log::proposed();
+        $days     = (int) ( $_GET['days'] ?? 30 ); // phpcs:ignore WordPress.Security.NonceVerification
+        $hub      = (string) wp_parse_url( FGR_AS_Config::get( 'hub_url' ), PHP_URL_HOST );
         ?>
-        <div class="fgr-as-box">
+        <div class="fgr-as-box" id="fgr-as-sugg">
             <h2>Wortvorschläge für die zentrale Liste</h2>
-            <p class="description">Wörter und Wortpaare, die in mindestens zwei Spam-Einträgen (blockiert oder als Spam bewertet) vorkommen, aber in keiner durchgelassenen oder als „kein Spam“ bewerteten Einsendung und noch nicht in der Sperrliste stehen. Vor dem Aufnehmen prüfen: Die Liste sucht Wortteile, ein Begriff darf keine harmlosen Wörter treffen.</p>
-            <?php if ( ! $sugg ) : ?>
-                <p class="fgr-as-muted">Noch keine Vorschläge – dafür braucht es mehr protokollierten Spam.</p>
+            <p class="description">Wörter und Wortpaare aus Spam dieser Seite (blockiert oder als Spam bewertet), gezählt über 12 Monate. Begriffe, die schon in der Sperrliste stehen, erscheinen nicht. Ausgewählte Wörter lassen sich an die Zentrale (<?php echo esc_html( $hub ); ?>) vorschlagen – aufgenommen werden sie erst nach Freigabe dort. Die Liste sucht Wortteile, ein Begriff darf keine harmlosen Wörter treffen.</p>
+            <form method="get" class="fgr-as-filters" action="<?php echo esc_url( admin_url( 'admin.php' ) ); ?>#fgr-as-sugg">
+                <input type="hidden" name="page" value="<?php echo esc_attr( self::PAGE ); ?>">
+                <input type="hidden" name="days" value="<?php echo (int) $days; ?>">
+                <label>mindestens <input type="number" name="s_min" min="1" value="<?php echo (int) $sf['min']; ?>" class="small-text"> Treffer</label>
+                <input type="search" name="s_q" value="<?php echo esc_attr( $sf['q'] ); ?>" placeholder="enthält …">
+                <select name="s_type"><option value="all">Wörter und Wortpaare</option><option value="word" <?php selected( $sf['type'], 'word' ); ?>>nur Wörter</option><option value="pair" <?php selected( $sf['type'], 'pair' ); ?>>nur Wortpaare</option></select>
+                <select name="s_sort"><option value="hits">häufigste zuerst</option><option value="recent" <?php selected( $sf['sort'], 'recent' ); ?>>zuletzt gesehen</option><option value="alpha" <?php selected( $sf['sort'], 'alpha' ); ?>>alphabetisch</option></select>
+                <select name="s_limit"><?php foreach ( [ 25, 50, 100, 250, 500 ] as $l ) : ?><option value="<?php echo (int) $l; ?>" <?php selected( $sf['limit'], $l ); ?>><?php echo (int) $l; ?> anzeigen</option><?php endforeach; ?></select>
+                <label><input type="checkbox" name="s_ham" value="1" <?php checked( ! $sf['hide_ham'] ); ?>> auch Wörter aus echten Anfragen</label>
+                <label><input type="checkbox" name="s_ignored" value="1" <?php checked( $sf['ignored'] ); ?>> nur ausgeblendete</label>
+                <?php submit_button( 'Filtern', 'secondary', '', false ); ?>
+            </form>
+            <?php if ( ! $res['rows'] ) : ?>
+                <p class="fgr-as-muted"><?php echo $sf['ignored'] ? 'Keine ausgeblendeten Wörter mit diesen Filtern.' : 'Keine Wörter mit mindestens ' . (int) $sf['min'] . ' Treffern – Mindestanzahl senken oder mehr Spam protokollieren.'; ?></p>
             <?php else : ?>
-                <p><?php foreach ( $sugg as $s ) : ?><code style="display:inline-block;margin:0 6px 6px 0"><?php echo esc_html( $s['term'] ); ?> <span class="fgr-as-muted">×<?php echo (int) $s['spam']; ?></span></code><?php endforeach; ?></p>
+                <form method="post">
+                    <?php wp_nonce_field( 'fgr_antispam', 'fgr_as_nonce' ); ?>
+                    <input type="hidden" name="days" value="<?php echo (int) $days; ?>">
+                    <?php foreach ( self::sugg_args( wp_unslash( $_GET ) ) as $k => $v ) : // phpcs:ignore WordPress.Security.NonceVerification ?><input type="hidden" name="<?php echo esc_attr( $k ); ?>" value="<?php echo esc_attr( (string) $v ); ?>"><?php endforeach; ?>
+                    <p>
+                        <?php if ( ! $sf['ignored'] ) : ?>
+                            <button type="submit" name="fgr_as_action" value="propose" class="button button-primary">Ausgewählte an <?php echo esc_html( $hub ); ?> vorschlagen</button>
+                            <button type="submit" name="fgr_as_action" value="ignore" class="button">Ausgewählte ausblenden</button>
+                        <?php else : ?>
+                            <button type="submit" name="fgr_as_action" value="unignore" class="button">Ausgewählte wieder einblenden</button>
+                        <?php endif; ?>
+                        <span class="fgr-as-muted" style="margin-left:12px"><?php echo (int) count( $res['rows'] ); ?> von <?php echo (int) $res['total']; ?> angezeigt</span>
+                    </p>
+                    <table class="widefat striped" style="max-width:900px">
+                        <thead><tr><td class="check-column"><input type="checkbox" onclick="document.querySelectorAll('.fgr-as-term').forEach(function(c){c.checked=this.checked}.bind(this))"></td><th>Wort / Wortpaar</th><th style="text-align:right">Treffer</th><th>zuletzt</th><th>Hinweis</th></tr></thead>
+                        <tbody>
+                        <?php foreach ( $res['rows'] as $r ) : ?>
+                            <tr>
+                                <th class="check-column"><input type="checkbox" class="fgr-as-term" name="terms[]" value="<?php echo esc_attr( $r['term'] ); ?>"></th>
+                                <td><code><?php echo esc_html( $r['term'] ); ?></code></td>
+                                <td style="text-align:right"><strong><?php echo (int) $r['hits']; ?></strong></td>
+                                <td><?php echo esc_html( wp_date( 'd.m.Y', (int) strtotime( $r['last_seen'] . ' 12:00 UTC' ) ) ); ?></td>
+                                <td style="font-size:12px">
+                                    <?php if ( $r['ham'] ) : ?><span class="fgr-as-warn">auch in <?php echo (int) $r['ham']; ?> echten Anfrage(n)</span><?php endif; ?>
+                                    <?php if ( ( function_exists( 'mb_strlen' ) ? mb_strlen( $r['term'] ) : strlen( $r['term'] ) ) < 5 ) : ?><span class="fgr-as-warn">kurz – trifft leicht harmlose Wörter</span><?php endif; ?>
+                                    <?php if ( isset( $proposed[ $r['term'] ] ) ) : ?><span class="fgr-as-badge r-passed">vorgeschlagen <?php echo esc_html( wp_date( 'd.m.Y', (int) $proposed[ $r['term'] ] ) ); ?></span><?php endif; ?>
+                                </td>
+                            </tr>
+                        <?php endforeach; ?>
+                        </tbody>
+                    </table>
+                </form>
             <?php endif; ?>
         </div>
         <?php

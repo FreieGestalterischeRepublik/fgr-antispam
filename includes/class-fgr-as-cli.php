@@ -81,16 +81,19 @@ class FGR_AS_CLI {
     /**
      * Wortvorschläge für die zentrale Liste aus dem Protokoll (letzte 12 Monate).
      *
+     * [--min=<treffer>]
+     * : Mindestanzahl Treffer, Standard 10.
+     *
      * [--limit=<anzahl>]
      * : höchstens so viele Vorschläge, Standard 25.
      */
     public function suggest( $args, $assoc ) {
-        $rows = FGR_AS_Log::suggestions( gmdate( 'Y-m-d', time() - 364 * DAY_IN_SECONDS ), gmdate( 'Y-m-d' ), (int) ( $assoc['limit'] ?? 25 ) );
-        if ( ! $rows ) {
-            WP_CLI::log( 'Noch keine Vorschläge.' );
+        $res = FGR_AS_Log::suggestions( [ 'min' => (int) ( $assoc['min'] ?? 10 ), 'limit' => (int) ( $assoc['limit'] ?? 25 ) ] );
+        if ( ! $res['rows'] ) {
+            WP_CLI::log( 'Keine Vorschläge mit dieser Mindestanzahl.' );
             return;
         }
-        WP_CLI\Utils\format_items( 'table', $rows, [ 'term', 'spam' ] );
+        WP_CLI\Utils\format_items( 'table', $res['rows'], [ 'term', 'hits', 'last_seen', 'ham' ] );
     }
 
     /**
@@ -126,6 +129,48 @@ class FGR_AS_CLI {
         } else {
             WP_CLI::log( 'würde abgelehnt: ' . $rule . ' – ' . ( FGR_AS_Log::RULES[ $rule ] ?? '' ) );
         }
+    }
+
+    /**
+     * Nur Zentrale (fgr.design): freigegebene Wortliste als Text ausgeben – für den Cronjob, der sie nach
+     * fgr-plugins-api.fgr.design/antispam/blocklist.txt schreibt.
+     *
+     * @subcommand hub-export
+     */
+    public function hub_export() {
+        if ( ! FGR_AS_Hub::enabled() ) {
+            WP_CLI::error( 'Diese Seite ist nicht die Antispam-Zentrale (FGR_ANTISPAM_HUB fehlt).' );
+        }
+        echo FGR_AS_Hub::export(); // phpcs:ignore WordPress.Security.EscapeOutput
+    }
+
+    /**
+     * Nur Zentrale: Wortliste importieren und als freigegeben übernehmen (Kommentar-Überschriften → Gruppen).
+     *
+     * <quelle>
+     * : Datei oder https-Adresse, z. B. die bisherige blocklist.txt.
+     *
+     * @subcommand hub-import
+     */
+    public function hub_import( $args ) {
+        if ( ! FGR_AS_Hub::enabled() ) {
+            WP_CLI::error( 'Diese Seite ist nicht die Antispam-Zentrale (FGR_ANTISPAM_HUB fehlt).' );
+        }
+        FGR_AS_Hub::install();
+        $src = $args[0];
+        if ( 0 === strpos( $src, 'https://' ) ) {
+            $res = wp_safe_remote_get( $src, [ 'timeout' => 10 ] );
+            if ( is_wp_error( $res ) || 200 !== (int) wp_remote_retrieve_response_code( $res ) ) {
+                WP_CLI::error( 'Nicht abrufbar: ' . $src );
+            }
+            $text = (string) wp_remote_retrieve_body( $res );
+        } elseif ( is_readable( $src ) ) {
+            $text = (string) file_get_contents( $src ); // phpcs:ignore WordPress.WP.AlternativeFunctions
+        } else {
+            WP_CLI::error( 'Nicht lesbar: ' . $src );
+        }
+        $c = FGR_AS_Hub::import( $text );
+        WP_CLI::success( "{$c['new']} neu, {$c['approved']} schon vorhanden (freigegeben), {$c['invalid']} ungültig." );
     }
 
     private static function range( array $assoc ): array {

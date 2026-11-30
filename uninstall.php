@@ -4,7 +4,13 @@ defined( 'WP_UNINSTALL_PLUGIN' ) || exit;
 global $wpdb;
 $wpdb->query( "DROP TABLE IF EXISTS {$wpdb->prefix}fgr_spamlog" );   // phpcs:ignore WordPress.DB.DirectDatabaseQuery.SchemaChange
 $wpdb->query( "DROP TABLE IF EXISTS {$wpdb->prefix}fgr_spamcount" ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery.SchemaChange
-foreach ( [ 'fgr_antispam', 'fgr_antispam_secret', 'fgr_antispam_central', 'fgr_antispam_db', 'external_updates-fgr-antispam' ] as $option ) {
+$wpdb->query( "DROP TABLE IF EXISTS {$wpdb->prefix}fgr_spamterms" );  // phpcs:ignore WordPress.DB.DirectDatabaseQuery.SchemaChange
+// Die Zentrale (fgr.design) behält ihre Wortliste, damit eine Deinstallation sie nicht versehentlich löscht
+if ( ! defined( 'FGR_ANTISPAM_HUB' ) || ! FGR_ANTISPAM_HUB ) {
+    $wpdb->query( "DROP TABLE IF EXISTS {$wpdb->prefix}fgr_spamhub" ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery.SchemaChange
+    delete_option( 'fgr_antispam_hub_db' );
+}
+foreach ( [ 'fgr_antispam', 'fgr_antispam_secret', 'fgr_antispam_central', 'fgr_antispam_db', 'fgr_antispam_ignored', 'fgr_antispam_proposed', 'external_updates-fgr-antispam' ] as $option ) {
     delete_option( $option );
 }
 $wpdb->query( "DELETE FROM {$wpdb->options} WHERE option_name LIKE '\\_transient\\_fgr\\_as\\_%' OR option_name LIKE '\\_transient\\_timeout\\_fgr\\_as\\_%'" );
