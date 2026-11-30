@@ -1,0 +1,106 @@
+<?php
+defined( 'ABSPATH' ) || exit;
+
+/**
+ * Einstellungen: eine Option (Array), jeder Wert zusätzlich per Konstante in der wp-config.php
+ * überschreibbar, z. B. define( 'FGR_ANTISPAM_MAX_LINKS', 2 ); – dann ist das Feld im Backend gesperrt.
+ */
+class FGR_AS_Config {
+
+    const OPTION = 'fgr_antispam';
+    const SECRET = 'fgr_antispam_secret';
+
+    /** Schlüssel => Standardwert */
+    const DEFAULTS = [
+        'enabled'        => true,
+        'central'        => true,
+        'central_url'    => 'https://fgr-plugins-api.fgr.design/antispam/blocklist.txt',
+        'exceptions'     => '',            // ein Begriff pro Zeile
+        'max_links'      => 1,
+        'block_scripts'  => true,          // kyrillisch, chinesisch
+        'min_length'     => 10,
+        'min_seconds'    => 3,             // 0 = Zeitprüfung aus
+        'honeypot'       => true,
+        'name_fields'    => 'your-name',   // mehrere mit Komma
+        'message_fields' => 'your-message',
+        'message'        => '',            // eigener Hinweis bei Ablehnung (leer = Text des Formulars)
+        'reporting'      => false,
+        'retention'      => 14,            // Tage, 1–30
+    ];
+
+    private static $cache = null;
+
+    public static function all(): array {
+        if ( null === self::$cache ) {
+            $saved = (array) get_option( self::OPTION, [] );
+            $out   = [];
+            foreach ( self::DEFAULTS as $key => $default ) {
+                $value       = self::locked( $key ) ? constant( self::constant( $key ) ) : ( $saved[ $key ] ?? $default );
+                $out[ $key ] = self::cast( $key, $value );
+            }
+            self::$cache = $out;
+        }
+        return self::$cache;
+    }
+
+    public static function get( string $key ) {
+        return self::all()[ $key ];
+    }
+
+    public static function save( array $values ): void {
+        $out = [];
+        foreach ( self::DEFAULTS as $key => $default ) {
+            $out[ $key ] = self::cast( $key, $values[ $key ] ?? $default );
+        }
+        update_option( self::OPTION, $out, false );
+        self::$cache = null;
+    }
+
+    public static function constant( string $key ): string {
+        return 'FGR_ANTISPAM_' . strtoupper( $key );
+    }
+
+    /** per Konstante festgelegt */
+    public static function locked( string $key ): bool {
+        return defined( self::constant( $key ) );
+    }
+
+    private static function cast( string $key, $value ) {
+        $default = self::DEFAULTS[ $key ];
+        if ( is_bool( $default ) ) {
+            return (bool) $value;
+        }
+        if ( is_int( $default ) ) {
+            $value = max( 0, (int) $value );
+            return 'retention' === $key ? min( 30, max( 1, $value ) ) : $value;
+        }
+        return trim( (string) $value );
+    }
+
+    /** Liste aus einem Text (Zeilen oder Komma) */
+    public static function lines( string $text, bool $comma = false ): array {
+        $parts = preg_split( $comma ? '/[\r\n,]+/' : '/\r\n|\r|\n/', $text );
+        return array_values( array_unique( array_filter( array_map( 'trim', $parts ), 'strlen' ) ) );
+    }
+
+    /** Geheimnis der Seite (Zeitstempel-Signatur, IP-Hash), wird einmal erzeugt */
+    public static function secret(): string {
+        $secret = (string) get_option( self::SECRET, '' );
+        if ( strlen( $secret ) < 32 ) {
+            $secret = wp_generate_password( 64, true, true );
+            update_option( self::SECRET, $secret, false );
+        }
+        return $secret;
+    }
+
+    /**
+     * Einstellungen und Protokoll nur für die Agentur: Administratoren mit einer @fgr.design-Adresse.
+     * Filter fgr_antispam_can_manage für Ausnahmen.
+     */
+    public static function can_manage( ?WP_User $user = null ): bool {
+        $user = $user ?: wp_get_current_user();
+        $ok   = $user && $user->exists() && user_can( $user, 'manage_options' )
+            && '@fgr.design' === strtolower( substr( (string) $user->user_email, -11 ) );
+        return (bool) apply_filters( 'fgr_antispam_can_manage', $ok, $user );
+    }
+}

@@ -1,0 +1,252 @@
+<?php
+defined( 'ABSPATH' ) || exit;
+
+/**
+ * Prüfregeln für Contact Form 7 im Filter wpcf7_spam (Priorität 9, also vor den eigenen Prüfungen von CF7).
+ * Ist $spam schon true, wird nichts mehr geprüft. Ein Fehler in einer Regel lässt die Einsendung durch.
+ *
+ * Zeitprüfung mit Seiten-Cache: Das Formular-HTML enthält keinen Zeitstempel. Ein kleines Skript holt beim
+ * Laden der Seite einen frisch signierten Zeitstempel (REST fgr-antispam/v1/token, HMAC mit dem Geheimnis
+ * der Seite) und trägt ihn in versteckte Felder ein. Beim Absenden wird Signatur und Abstand geprüft.
+ * Bots, die direkt an den CF7-Endpunkt senden, haben keinen gültigen Zeitstempel (Regel no_token).
+ */
+class FGR_AS_Rules {
+
+    const F_TIME  = 'fgr_as_t';
+    const F_SIG   = 'fgr_as_s';
+    const F_HONEY = 'fgr_as_url';
+    const TOKEN_MAX_AGE = DAY_IN_SECONDS;
+
+    /** Regel, die zuletzt angeschlagen hat (für Protokoll und Meldung) */
+    private static $hit = '';
+
+    public static function init(): void {
+        if ( ! FGR_AS_Config::get( 'enabled' ) ) {
+            return;
+        }
+        add_filter( 'wpcf7_spam', [ __CLASS__, 'check' ], 9, 2 );
+        add_filter( 'wpcf7_spam', [ __CLASS__, 'log' ], 999, 2 );
+        add_filter( 'wpcf7_display_message', [ __CLASS__, 'message' ], 20, 2 );
+        add_filter( 'wpcf7_form_hidden_fields', [ __CLASS__, 'hidden_fields' ] );
+        add_filter( 'wpcf7_form_elements', [ __CLASS__, 'honeypot_field' ] );
+        add_action( 'wpcf7_mail_sent', [ __CLASS__, 'use_token' ] );
+        add_action( 'wpcf7_enqueue_scripts', [ __CLASS__, 'enqueue' ] );
+        add_action( 'rest_api_init', [ __CLASS__, 'rest' ] );
+        // Ersatzweg, falls ein Sicherheits-Plugin die REST-API für Besucher sperrt
+        add_action( 'wp_ajax_nopriv_fgr_antispam_token', [ __CLASS__, 'ajax_token' ] );
+        add_action( 'wp_ajax_fgr_antispam_token', [ __CLASS__, 'ajax_token' ] );
+    }
+
+    /** frisch signierter Zeitstempel */
+    public static function token(): array {
+        $t = time();
+        return [ 't' => $t, 's' => self::sign( $t ) ];
+    }
+
+    public static function ajax_token(): void {
+        nocache_headers();
+        wp_send_json( self::token() );
+    }
+
+    // ── Formular ─────────────────────────────────────────────────────────────
+
+    public static function hidden_fields( $fields ) {
+        if ( FGR_AS_Config::get( 'min_seconds' ) > 0 ) {
+            $fields[ self::F_TIME ] = '';
+            $fields[ self::F_SIG ]  = '';
+        }
+        return $fields;
+    }
+
+    public static function honeypot_field( $html ) {
+        if ( ! FGR_AS_Config::get( 'honeypot' ) ) {
+            return $html;
+        }
+        return $html . '<p class="fgr-as-hp" aria-hidden="true"><label>Dieses Feld bitte leer lassen <input type="text" name="' . self::F_HONEY . '" value="" size="20" tabindex="-1" autocomplete="off" /></label></p>';
+    }
+
+    public static function enqueue(): void {
+        wp_register_style( 'fgr-antispam', false, [], FGR_AS_VERSION );
+        wp_enqueue_style( 'fgr-antispam' );
+        wp_add_inline_style( 'fgr-antispam', '.wpcf7 .fgr-as-hp{position:absolute!important;left:-9999px!important;top:auto!important;width:1px!important;height:1px!important;overflow:hidden!important}' );
+        if ( FGR_AS_Config::get( 'min_seconds' ) > 0 ) {
+            wp_enqueue_script( 'fgr-antispam', FGR_AS_URL . 'assets/js/fgr-antispam.js', [], FGR_AS_VERSION, true );
+            wp_add_inline_script( 'fgr-antispam', 'window.fgrAntispam=' . wp_json_encode( [
+                'url'  => esc_url_raw( rest_url( 'fgr-antispam/v1/token' ) ),
+                'ajax' => esc_url_raw( admin_url( 'admin-ajax.php?action=fgr_antispam_token' ) ),
+                't'   => self::F_TIME,
+                's'   => self::F_SIG,
+            ] ) . ';', 'before' );
+        }
+    }
+
+    public static function rest(): void {
+        register_rest_route( 'fgr-antispam/v1', '/token', [
+            'methods'             => 'GET',
+            'permission_callback' => '__return_true',
+            'callback'            => function () {
+                $res = new WP_REST_Response( self::token() );
+                $res->header( 'Cache-Control', 'no-store, no-cache, must-revalidate, max-age=0' );
+                return $res;
+            },
+        ] );
+    }
+
+    private static function sign( int $t ): string {
+        return hash_hmac( 'sha256', 'fgr-antispam|' . $t, FGR_AS_Config::secret() );
+    }
+
+    // ── Prüfung ──────────────────────────────────────────────────────────────
+
+    public static function check( $spam, $submission = null ) {
+        if ( $spam || ! $submission instanceof WPCF7_Submission ) {
+            return $spam;
+        }
+        try {
+            $rule = self::evaluate( (array) $submission->get_posted_data(), $_POST ); // phpcs:ignore WordPress.Security.NonceVerification
+            if ( '' !== $rule ) {
+                self::$hit = $rule;
+                if ( method_exists( $submission, 'add_spam_log' ) ) {
+                    $submission->add_spam_log( [ 'agent' => 'fgr-antispam', 'reason' => FGR_AS_Log::RULES[ $rule ] ?? $rule ] );
+                }
+                return true;
+            }
+        } catch ( \Throwable $e ) {
+            // eine Regel darf das Absenden nie verhindern
+        }
+        return $spam;
+    }
+
+    /**
+     * Regeln in fester Reihenfolge; gibt die Kennung der ersten zutreffenden Regel zurück, sonst ''.
+     * $data = Felder des Formulars (CF7), $raw = rohe POST-Daten (für die eigenen Felder).
+     */
+    public static function evaluate( array $data, array $raw, ?int $now = null, array $override = [] ): string {
+        $c   = array_merge( FGR_AS_Config::all(), $override );
+        $now = $now ?? time();
+
+        // Honeypot
+        if ( $c['honeypot'] && '' !== trim( (string) ( $raw[ self::F_HONEY ] ?? '' ) ) ) {
+            return 'honeypot';
+        }
+
+        // Zeitprüfung
+        if ( $c['min_seconds'] > 0 ) {
+            $t = (string) ( $raw[ self::F_TIME ] ?? '' );
+            $s = (string) ( $raw[ self::F_SIG ] ?? '' );
+            if ( ! ctype_digit( $t ) || ! hash_equals( self::sign( (int) $t ), $s ) || (int) $t > $now + 60 || $now - (int) $t > self::TOKEN_MAX_AGE ) {
+                return 'no_token';
+            }
+            if ( get_transient( self::used_key( $s ) ) ) {
+                return 'no_token'; // schon für eine verschickte Nachricht verwendet
+            }
+            if ( $now - (int) $t < $c['min_seconds'] ) {
+                return 'too_fast';
+            }
+        }
+
+        $names    = self::values( $data, FGR_AS_Config::lines( $c['name_fields'], true ) );
+        $messages = self::values( $data, FGR_AS_Config::lines( $c['message_fields'], true ) );
+        $all      = self::values( $data );
+
+        // Adresse im Namensfeld
+        foreach ( $names as $v ) {
+            if ( preg_match( '~https?://|www\.|\.(com|net|org|ru|cn|info|biz|xyz|top)\b~i', $v ) ) {
+                return 'name_url';
+            }
+        }
+
+        // fremde Zeichensätze
+        if ( $c['block_scripts'] ) {
+            foreach ( $all as $v ) {
+                if ( preg_match( '/[\p{Cyrillic}\p{Han}]/u', $v ) ) {
+                    return 'script';
+                }
+            }
+        }
+
+        // Links in der Nachricht
+        $links = 0;
+        foreach ( $messages as $v ) {
+            $links += preg_match_all( '~https?://|www\.~i', $v );
+        }
+        if ( $links > $c['max_links'] ) {
+            return 'links';
+        }
+
+        // Mindestlänge (nur, wenn die Nachricht ausgefüllt ist – leere optionale Felder blocken nicht)
+        if ( $c['min_length'] > 0 ) {
+            foreach ( $messages as $v ) {
+                $len = function_exists( 'mb_strlen' ) ? mb_strlen( trim( $v ), 'UTF-8' ) : strlen( trim( $v ) );
+                if ( $len > 0 && $len < $c['min_length'] ) {
+                    return 'too_short';
+                }
+            }
+        }
+
+        // Sperrliste (lokal + zentral − Ausnahmen) über alle Textfelder
+        $terms = FGR_AS_Blocklist::terms();
+        if ( $terms && '' !== FGR_AS_Blocklist::match( implode( "\n", $all ), $terms ) ) {
+            return 'blocklist';
+        }
+        return '';
+    }
+
+    /** Zeitstempel nach dem Versand als verbraucht merken (24 Std., solange er gültig wäre) */
+    public static function use_token(): void {
+        $s = (string) ( $_POST[ self::F_SIG ] ?? '' ); // phpcs:ignore WordPress.Security.NonceVerification
+        if ( 64 === strlen( $s ) && ctype_xdigit( $s ) ) {
+            set_transient( self::used_key( $s ), 1, self::TOKEN_MAX_AGE );
+        }
+    }
+
+    private static function used_key( string $sig ): string {
+        return 'fgr_as_used_' . substr( $sig, 0, 32 );
+    }
+
+    /** Textwerte der Felder (alle oder nur die genannten), ohne CF7-interne und eigene Felder */
+    private static function values( array $data, ?array $only = null ): array {
+        $out = [];
+        foreach ( $data as $key => $value ) {
+            $key = (string) $key;
+            if ( '_' === substr( $key, 0, 1 ) || 0 === strpos( $key, 'fgr_as_' ) || ( null !== $only && ! in_array( $key, $only, true ) ) ) {
+                continue;
+            }
+            foreach ( (array) $value as $v ) {
+                if ( is_scalar( $v ) && '' !== (string) $v ) {
+                    $out[] = (string) $v;
+                }
+            }
+        }
+        return $out;
+    }
+
+    // ── nach der Prüfung ─────────────────────────────────────────────────────
+
+    /** Protokoll: alles, was am Ende als Spam gilt (auch von CF7 selbst abgelehnte Einsendungen) */
+    public static function log( $spam, $submission = null ) {
+        if ( ! $spam || ! $submission instanceof WPCF7_Submission || ! FGR_AS_Config::get( 'reporting' ) ) {
+            return $spam;
+        }
+        try {
+            $form = $submission->get_contact_form();
+            $data = (array) $submission->get_posted_data();
+            $msg  = self::values( $data, FGR_AS_Config::lines( FGR_AS_Config::get( 'message_fields' ), true ) );
+            FGR_AS_Log::add(
+                $form ? (int) $form->id() : 0,
+                self::$hit ?: 'other',
+                (string) $submission->get_meta( 'remote_ip' ),
+                implode( ' ', $msg ?: self::values( $data ) )
+            );
+        } catch ( \Throwable $e ) {
+            // Protokoll ist Nebensache
+        }
+        return $spam;
+    }
+
+    /** eigener Hinweis bei Ablehnung durch dieses Plugin (sonst der Spam-Text des Formulars) */
+    public static function message( $message, $status ) {
+        $own = FGR_AS_Config::get( 'message' );
+        return ( 'spam' === $status && '' !== self::$hit && '' !== $own ) ? $own : $message;
+    }
+}
