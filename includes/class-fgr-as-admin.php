@@ -274,11 +274,11 @@ class FGR_AS_Admin {
             <div style="display:flex;gap:24px;flex-wrap:wrap">
                 <table class="widefat striped" style="max-width:560px;width:auto;flex:1"><thead><tr><th>Grund der Blockierung</th><th style="text-align:right">Anzahl</th></tr></thead><tbody>
                     <?php if ( ! $rules ) : ?><tr><td colspan="2" class="fgr-as-muted">–</td></tr><?php endif; ?>
-                    <?php foreach ( $rules as $r ) : ?><tr><td><a href="<?php echo esc_url( self::url( [ 'days' => $f['days'], 'rule' => $r['rule'] ] ) . '#fgr-as-entries' ); ?>"><?php echo esc_html( FGR_AS_Log::RULES[ $r['rule'] ] ?? $r['rule'] ); ?></a></td><td style="text-align:right"><?php echo (int) $r['hits']; ?></td></tr><?php endforeach; ?>
+                    <?php foreach ( $rules as $r ) : ?><tr><td><a href="<?php echo esc_url( self::url( [ 'days' => $f['days'], 'result' => 'blocked', 'rule' => $r['rule'] ] ) . '#fgr-as-entries' ); ?>"><?php echo esc_html( FGR_AS_Log::RULES[ $r['rule'] ] ?? $r['rule'] ); ?></a></td><td style="text-align:right"><?php echo (int) $r['hits']; ?></td></tr><?php endforeach; ?>
                 </tbody></table>
                 <table class="widefat striped" style="max-width:520px;width:auto;flex:1"><thead><tr><th>Formular</th><th style="text-align:right">blockiert</th><th style="text-align:right">durchgelassen</th></tr></thead><tbody>
                     <?php if ( ! $forms ) : ?><tr><td colspan="3" class="fgr-as-muted">–</td></tr><?php endif; ?>
-                    <?php foreach ( $forms as $id => $r ) : ?><tr><td><a href="<?php echo esc_url( self::url( [ 'days' => $f['days'], 'form' => $id ] ) . '#fgr-as-entries' ); ?>"><?php echo esc_html( FGR_AS_Log::form_title( (int) $id ) ); ?></a></td><td style="text-align:right"><?php echo (int) $r['blocked']; ?></td><td style="text-align:right"><?php echo (int) $r['passed']; ?></td></tr><?php endforeach; ?>
+                    <?php foreach ( $forms as $id => $r ) : ?><tr><td><a href="<?php echo esc_url( self::url( [ 'days' => $f['days'], 'form' => $id ] ) . '#fgr-as-entries' ); ?>"><?php echo esc_html( FGR_AS_Log::form_title( (int) $id ) ); ?></a></td><td style="text-align:right"><a href="<?php echo esc_url( self::url( [ 'days' => $f['days'], 'form' => $id, 'result' => 'blocked' ] ) . '#fgr-as-entries' ); ?>"><?php echo (int) $r['blocked']; ?></a></td><td style="text-align:right"><a href="<?php echo esc_url( self::url( [ 'days' => $f['days'], 'form' => $id, 'result' => 'passed' ] ) . '#fgr-as-entries' ); ?>"><?php echo (int) $r['passed']; ?></a></td></tr><?php endforeach; ?>
                 </tbody></table>
             </div>
         </div>
@@ -298,6 +298,14 @@ class FGR_AS_Admin {
     }
 
     private function render_entries( array $f, int $page, array $c ): void {
+        // Werden beide Arten protokolliert, gibt es zwei Reiter: durchgelassen (zum Durchsehen) und blockiert
+        $tabs = $c['reporting'] && $c['log_passed'];
+        if ( $tabs && '' === $f['result'] ) {
+            $f['result'] = '' !== $f['rule'] ? 'blocked' : 'passed';
+        }
+        if ( 'passed' === $f['result'] ) {
+            $f['rule'] = ''; // durchgelassene haben keinen Grund
+        }
         $count    = FGR_AS_Log::count_entries( $f );
         $entries  = FGR_AS_Log::entries( $f, self::PER_PAGE, ( $page - 1 ) * self::PER_PAGE );
         $pages    = max( 1, (int) ceil( $count / self::PER_PAGE ) );
@@ -306,16 +314,30 @@ class FGR_AS_Admin {
         ?>
         <div class="fgr-as-box" id="fgr-as-entries">
             <h2>Protokoll <span class="fgr-as-muted" style="font-size:13px;font-weight:400">– Einzeleinträge der letzten <?php echo (int) $c['retention']; ?> Tage, ältere sind gelöscht</span></h2>
+            <?php if ( $tabs ) : ?>
+                <nav class="nav-tab-wrapper" style="margin-bottom:12px">
+                    <?php foreach ( [ 'passed' => 'Durchgelassen', 'blocked' => 'Blockiert' ] as $res => $label ) :
+                        $tf = array_merge( $f, [ 'result' => $res ], 'passed' === $res ? [ 'rule' => '' ] : [] );
+                        $n  = FGR_AS_Log::count_entries( $tf );
+                        ?>
+                        <a href="<?php echo esc_url( self::url( self::filter_args( $tf ) ) . '#fgr-as-entries' ); ?>" class="nav-tab<?php echo $res === $f['result'] ? ' nav-tab-active' : ''; ?>"><?php echo esc_html( $label ); ?> <span class="count">(<?php echo (int) $n; ?>)</span></a>
+                    <?php endforeach; ?>
+                </nav>
+            <?php endif; ?>
             <form method="get" class="fgr-as-filters">
                 <input type="hidden" name="page" value="<?php echo esc_attr( self::PAGE ); ?>">
                 <input type="hidden" name="days" value="<?php echo (int) $f['days']; ?>">
-                <select name="result"><option value="">alle Ergebnisse</option><option value="passed" <?php selected( $f['result'], 'passed' ); ?>>durchgelassen</option><option value="blocked" <?php selected( $f['result'], 'blocked' ); ?>>blockiert</option></select>
+                <?php if ( $tabs ) : ?>
+                    <input type="hidden" name="result" value="<?php echo esc_attr( $f['result'] ); ?>">
+                <?php else : ?>
+                    <select name="result"><option value="">alle Ergebnisse</option><option value="passed" <?php selected( $f['result'], 'passed' ); ?>>durchgelassen</option><option value="blocked" <?php selected( $f['result'], 'blocked' ); ?>>blockiert</option></select>
+                <?php endif; ?>
                 <select name="verdict"><option value="">alle Bewertungen</option><option value="none" <?php selected( $f['verdict'], 'none' ); ?>>nicht bewertet</option><option value="spam" <?php selected( $f['verdict'], 'spam' ); ?>>Spam</option><option value="ham" <?php selected( $f['verdict'], 'ham' ); ?>>kein Spam</option></select>
-                <select name="rule"><option value="">alle Gründe</option><?php foreach ( FGR_AS_Log::RULES as $k => $l ) : ?><option value="<?php echo esc_attr( $k ); ?>" <?php selected( $f['rule'], $k ); ?>><?php echo esc_html( $k ); ?></option><?php endforeach; ?></select>
+                <select name="rule"<?php echo 'passed' === $f['result'] ? ' style="display:none"' : ''; ?>><option value="">alle Gründe</option><?php foreach ( FGR_AS_Log::RULES as $k => $l ) : ?><option value="<?php echo esc_attr( $k ); ?>" <?php selected( $f['rule'], $k ); ?>><?php echo esc_html( $k ); ?></option><?php endforeach; ?></select>
                 <select name="form"><option value="0">alle Formulare</option><?php foreach ( $form_ids as $id ) : ?><option value="<?php echo (int) $id; ?>" <?php selected( $f['form'], (int) $id ); ?>><?php echo esc_html( FGR_AS_Log::form_title( (int) $id ) ); ?></option><?php endforeach; ?></select>
                 <input type="search" name="q" value="<?php echo esc_attr( $f['q'] ); ?>" placeholder="Text im Auszug">
                 <?php submit_button( 'Filtern', 'secondary', '', false ); ?>
-                <a href="<?php echo esc_url( self::url( [ 'days' => $f['days'] ] ) . '#fgr-as-entries' ); ?>" style="margin-left:6px">zurücksetzen</a>
+                <a href="<?php echo esc_url( self::url( array_filter( [ 'days' => $f['days'], 'result' => $tabs ? $f['result'] : '' ] ) ) . '#fgr-as-entries' ); ?>" style="margin-left:6px">zurücksetzen</a>
                 <a href="<?php echo esc_url( wp_nonce_url( self::url( $args + [ 'fgr_as_export' => 1 ] ), 'fgr_antispam_export' ) ); ?>" class="button" style="float:right">CSV exportieren (<?php echo (int) $count; ?>)</a>
             </form>
 
