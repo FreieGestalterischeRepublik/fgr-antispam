@@ -4,8 +4,8 @@ defined( 'ABSPATH' ) || exit;
 /**
  * Zentrale für die gemeinsame Wortliste – nur auf fgr.design aktiv (define( 'FGR_ANTISPAM_HUB', true );).
  *
- * - Kundenseiten schicken Wortvorschläge mit ihren Trefferzahlen an POST /wp-json/fgr-antispam/v1/propose.
- *   Ein Vorschlag ändert die Liste nie, er landet als „vorgeschlagen“ in {prefix}fgr_spamhub.
+ * - Bewusst ohne Schnittstelle: Auf der Kundenseite werden Wortvorschläge mit ihren Trefferzahlen kopiert und hier
+ *   von Hand eingefügt (als Vorschlag oder direkt freigegeben). Es gibt keine Verbindung zwischen den Seiten.
  * - Im Backend (FGR Plugins → Antispam-Zentrale, nur @fgr.design-Administratoren) werden Vorschläge
  *   freigegeben oder abgelehnt, die freigegebene Liste gepflegt und von Hand ergänzt.
  * - Veröffentlicht wird die freigegebene Liste von einem Cronjob auf dem Server (wp fgr-spam hub-export →
@@ -16,8 +16,7 @@ class FGR_AS_Hub {
     const PAGE       = 'fgr-antispam-hub';
     const DB_VERSION = '1';
     const DB_OPTION  = 'fgr_antispam_hub_db';
-    const MAX_TERMS  = 200;   // je Vorschlag
-    const RATE       = 30;    // Vorschläge je IP und Stunde
+    const MAX_LINES  = 1000;  // je Einfügen
     const STATUSES   = [ 'pending' => 'Vorschläge', 'approved' => 'Freigegeben', 'rejected' => 'Abgelehnt' ];
 
     public static function enabled(): bool {
@@ -33,7 +32,6 @@ class FGR_AS_Hub {
                 self::install();
             }
         } );
-        add_action( 'rest_api_init', [ __CLASS__, 'rest' ] );
         if ( is_admin() ) {
             add_action( 'admin_menu', [ __CLASS__, 'menu' ], 21 );
             add_action( 'admin_init', [ __CLASS__, 'handle' ] );
@@ -67,15 +65,7 @@ class FGR_AS_Hub {
         update_option( self::DB_OPTION, self::DB_VERSION, false );
     }
 
-    // ── Vorschläge entgegennehmen ────────────────────────────────────────────
-
-    public static function rest(): void {
-        register_rest_route( 'fgr-antispam/v1', '/propose', [
-            'methods'             => 'POST',
-            'permission_callback' => '__return_true', // offen: ein Vorschlag ändert nichts, freigegeben wird nur im Backend
-            'callback'            => [ __CLASS__, 'receive' ],
-        ] );
-    }
+    // ── Begriffe ─────────────────────────────────────────────────────────────
 
     /** Begriff wie in der Statistik der Seiten: klein, Buchstaben/Ziffern, ein Wort oder Wortpaar */
     public static function clean_term( $term ): string {
@@ -91,36 +81,6 @@ class FGR_AS_Hub {
         $term = function_exists( 'mb_strtolower' ) ? mb_strtolower( $term, 'UTF-8' ) : strtolower( $term );
         $len  = function_exists( 'mb_strlen' ) ? mb_strlen( $term, 'UTF-8' ) : strlen( $term );
         return ( $len >= 3 && $len <= 100 && '#' !== $term[0] && substr_count( $term, ' ' ) <= 5 ) ? $term : '';
-    }
-
-    public static function receive( WP_REST_Request $req ) {
-        $ip  = (string) ( $_SERVER['REMOTE_ADDR'] ?? '' );
-        $key = 'fgr_as_hub_rate_' . md5( $ip );
-        $n   = (int) get_transient( $key );
-        if ( $n >= self::RATE ) {
-            return new WP_REST_Response( [ 'message' => 'Zu viele Vorschläge, bitte später erneut versuchen.' ], 429 );
-        }
-        set_transient( $key, $n + 1, HOUR_IN_SECONDS );
-
-        if ( strlen( (string) $req->get_body() ) > 65536 ) {
-            return new WP_REST_Response( [ 'message' => 'Vorschlag zu groß.' ], 413 );
-        }
-        $source = strtolower( (string) $req->get_param( 'source' ) );
-        $terms  = $req->get_param( 'terms' );
-        if ( ! preg_match( '/^[a-z0-9.-]{3,100}$/', $source ) || ! is_array( $terms ) || ! $terms || count( $terms ) > self::MAX_TERMS ) {
-            return new WP_REST_Response( [ 'message' => 'Ungültiger Vorschlag.' ], 400 );
-        }
-        $count = [ 'new' => 0, 'updated' => 0, 'known' => 0, 'invalid' => 0 ];
-        foreach ( $terms as $term => $hits ) {
-            $term = self::clean_term( $term );
-            $hits = (int) $hits;
-            if ( '' === $term || $hits < 1 || $hits > 10000000 ) {
-                $count['invalid']++;
-                continue;
-            }
-            $count[ self::add_proposal( $term, $source, $hits ) ]++;
-        }
-        return new WP_REST_Response( [ 'ok' => true ] + $count, 200 );
     }
 
     /** Vorschlag einer Seite eintragen oder ihre Trefferzahl aktualisieren (je Seite zählt die neueste Zahl) */
@@ -141,6 +101,58 @@ class FGR_AS_Hub {
     }
 
     // ── Liste ────────────────────────────────────────────────────────────────
+
+    /**
+     * Eingefügten Text übernehmen – Format der Kopie von einer Kundenseite:
+     *   # Seite: kunde.de
+     *   wort<Tab>Treffer
+     * Trennzeichen zwischen Wort und Zahl auch „;“ oder „|“, die Zahl ist optional. Mit Seite und Zahl wird
+     * die Trefferzahl dieser Seite eingetragen (je Seite zählt die neueste Zahl).
+     *
+     * @return array{done:int,bad:string[],source:string,approved:bool}
+     */
+    public static function paste( string $text, string $source, bool $approve, string $group = '' ): array {
+        global $wpdb;
+        $bad  = [];
+        $done = 0;
+        $now  = current_time( 'mysql', true );
+        $user = wp_get_current_user()->user_login;
+        foreach ( array_slice( preg_split( '/\r\n|\r|\n/', $text ), 0, self::MAX_LINES ) as $line ) {
+            $line = trim( $line );
+            if ( '' === $line ) {
+                continue;
+            }
+            if ( preg_match( '/^#\s*Seite:\s*(\S+)/iu', $line, $m ) ) {
+                $source = '' !== $source ? $source : $m[1];
+                continue;
+            }
+            if ( '#' === $line[0] ) {
+                continue;
+            }
+            $hits = 0;
+            if ( preg_match( '/^(.+?)\s*(?:\t|;|\|)\s*([\d.]+)\s*$/u', $line, $m ) ) {
+                $line = $m[1];
+                $hits = (int) str_replace( '.', '', $m[2] );
+            }
+            $term = self::clean_manual( $line );
+            if ( '' === $term ) {
+                $bad[] = sanitize_text_field( $line );
+                continue;
+            }
+            $source = strtolower( preg_replace( '/[^a-z0-9.-]/i', '', $source ) );
+            if ( $hits > 0 && '' !== $source ) {
+                self::add_proposal( $term, $source, min( $hits, 10000000 ) );
+            } elseif ( ! $wpdb->get_var( $wpdb->prepare( 'SELECT id FROM ' . self::table() . ' WHERE term = %s', $term ) ) ) {
+                $wpdb->insert( self::table(), [ 'term' => $term, 'status' => 'pending', 'grp' => '', 'hits' => 0, 'sites' => 0, 'sources' => '{}', 'created_at' => $now, 'updated_at' => $now ] );
+            }
+            if ( $approve ) {
+                $id = (int) $wpdb->get_var( $wpdb->prepare( 'SELECT id FROM ' . self::table() . ' WHERE term = %s', $term ) );
+                self::decide( [ $id ], 'approved', $group );
+            }
+            $done++;
+        }
+        return [ 'done' => $done, 'bad' => $bad, 'source' => $source, 'approved' => $approve ];
+    }
 
     /** freigegebene Liste als Text für blocklist.txt (Gruppen als Kommentare) */
     public static function export(): string {
@@ -275,30 +287,15 @@ class FGR_AS_Hub {
             $msg   = $n . ' Begriff(e): ' . ( 'delete' === $to ? 'gelöscht' : ( self::STATUSES[ $to ] ?? $to ) ) . '.';
         }
         if ( 'add' === $action ) {
-            global $wpdb;
-            $group = sanitize_text_field( wp_unslash( $_POST['new_grp'] ?? '' ) ) ?: sanitize_text_field( wp_unslash( $_POST['set_grp'] ?? '' ) );
-            $now   = current_time( 'mysql', true );
-            $added = 0;
-            $bad   = [];
-            foreach ( preg_split( '/\r\n|\r|\n/', (string) wp_unslash( $_POST['terms'] ?? '' ) ) as $line ) {
-                if ( '' === trim( $line ) ) {
-                    continue;
-                }
-                $term = self::clean_manual( $line );
-                if ( '' === $term ) {
-                    $bad[] = sanitize_text_field( $line );
-                    continue;
-                }
-                $id = (int) $wpdb->get_var( $wpdb->prepare( 'SELECT id FROM ' . self::table() . ' WHERE term = %s', $term ) );
-                if ( $id ) {
-                    self::decide( [ $id ], 'approved', $group );
-                } else {
-                    $wpdb->insert( self::table(), [ 'term' => $term, 'status' => 'approved', 'grp' => $group, 'hits' => 0, 'sites' => 0, 'sources' => '{}', 'created_at' => $now, 'updated_at' => $now, 'decided_at' => $now, 'decided_by' => wp_get_current_user()->user_login ] );
-                }
-                $added++;
-            }
-            $msg  = $added . ' Begriff(e) freigegeben.' . ( $bad ? ' Nicht übernommen (3–100 Zeichen, höchstens 6 Wörter): ' . implode( ', ', $bad ) : '' );
-            $back = [ 'status' => 'approved' ];
+            $res  = self::paste(
+                (string) wp_unslash( $_POST['terms'] ?? '' ),
+                sanitize_text_field( wp_unslash( $_POST['source'] ?? '' ) ),
+                'approved' === ( $_POST['target'] ?? '' ),
+                sanitize_text_field( wp_unslash( $_POST['new_grp'] ?? '' ) ) ?: sanitize_text_field( wp_unslash( $_POST['set_grp'] ?? '' ) )
+            );
+            $msg  = $res['done'] . ' Begriff(e) ' . ( $res['approved'] ? 'freigegeben' : 'als Vorschlag eingetragen' ) . ( '' !== $res['source'] ? ' (Seite ' . $res['source'] . ')' : '' ) . '.'
+                . ( $res['bad'] ? ' Nicht übernommen (3–100 Zeichen, höchstens 6 Wörter): ' . implode( ', ', $res['bad'] ) : '' );
+            $back = [ 'status' => $res['approved'] ? 'approved' : 'pending' ];
         }
         set_transient( 'fgr_as_hub_notice_' . get_current_user_id(), $msg, 60 );
         wp_safe_redirect( self::url( $back ) );
@@ -348,7 +345,7 @@ class FGR_AS_Hub {
         </style>
         <h1>Antispam-Zentrale</h1>
         <?php if ( $notice ) : ?><div class="notice notice-success is-dismissible"><p><?php echo esc_html( $notice ); ?></p></div><?php endif; ?>
-        <p>Zentrale Wortliste für FGR Antispam auf allen Seiten. Die Seiten schlagen Wörter mit ihren Trefferzahlen vor, aufgenommen wird nur, was hier freigegeben ist.
+        <p>Zentrale Wortliste für FGR Antispam auf allen Seiten. Wortvorschläge der Seiten werden dort kopiert und unten eingefügt (keine Verbindung zwischen den Seiten), aufgenommen wird nur, was hier freigegeben ist.
             <?php if ( $pub['ok'] ) : ?><span class="fgr-as-ok">✓ Veröffentlicht: <?php echo (int) $pub['public']; ?> Begriffe öffentlich, entspricht der Freigabe.</span>
             <?php else : ?><span class="fgr-as-warn">Öffentliche Liste: <?php echo esc_html( $pub['public_label'] ); ?>, freigegeben: <?php echo (int) $pub['approved']; ?> – wird spätestens nach 10 Minuten vom Server übernommen.</span><?php endif; ?></p>
 
@@ -414,15 +411,18 @@ class FGR_AS_Hub {
             </form>
         </div>
 
-        <form method="post" class="fgr-as-box">
+        <form method="post" class="fgr-as-box" id="fgr-as-paste">
             <?php wp_nonce_field( 'fgr_antispam_hub', 'fgr_as_hub_nonce' ); ?>
             <input type="hidden" name="fgr_as_hub" value="add">
-            <h2>Begriffe von Hand freigeben</h2>
-            <p class="description">Ein Begriff pro Zeile, höchstens 6 Wörter. Die Liste sucht Wortteile – ein Begriff darf keine harmlosen Wörter treffen (z. B. „cialis“ steckt in „specialist“).</p>
-            <textarea name="terms" rows="4" class="large-text code"></textarea>
-            <p>Gruppe <select name="set_grp"><option value="">–</option><?php foreach ( $groups as $g ) : ?><option value="<?php echo esc_attr( $g ); ?>"><?php echo esc_html( $g ); ?></option><?php endforeach; ?></select>
-                <input type="text" name="new_grp" placeholder="oder neue Gruppe" class="regular-text" style="width:160px">
-                <?php submit_button( 'Freigeben', 'secondary', 'submit', false ); ?></p>
+            <h2>Begriffe einfügen</h2>
+            <p class="description">Auf der Kundenseite unter FGR Antispam → Auswertung → Wortvorschläge die Wörter auswählen, „kopieren“ und hier einfügen – mit Seite und Trefferzahlen. Oder Begriffe von Hand eintragen: ein Begriff pro Zeile, höchstens 6 Wörter, optional mit Trefferzahl nach Tab, „;“ oder „|“. Die Liste sucht Wortteile – ein Begriff darf keine harmlosen Wörter treffen (z. B. „cialis“ steckt in „specialist“).</p>
+            <textarea name="terms" rows="8" class="large-text code" placeholder="# Seite: kunde.de&#10;bookkeeping outsourcing&#9;840&#10;cheap rates&#9;312"></textarea>
+            <p><label>Seite <input type="text" name="source" class="regular-text" style="width:200px" placeholder="aus „# Seite:“ oder z. B. kunde.de"></label>
+                <label style="margin-left:12px"><input type="radio" name="target" value="pending" checked> als Vorschlag</label>
+                <label style="margin-left:8px"><input type="radio" name="target" value="approved"> direkt freigeben</label>
+                <span style="margin-left:12px">Gruppe <select name="set_grp"><option value="">–</option><?php foreach ( $groups as $g ) : ?><option value="<?php echo esc_attr( $g ); ?>"><?php echo esc_html( $g ); ?></option><?php endforeach; ?></select>
+                <input type="text" name="new_grp" placeholder="oder neue Gruppe" class="regular-text" style="width:160px"></span>
+                <?php submit_button( 'Übernehmen', 'primary', 'submit', false ); ?></p>
         </form>
         </div>
         <?php

@@ -349,21 +349,6 @@ class FGR_AS_Log {
         return $out;
     }
 
-    const PROPOSED = 'fgr_antispam_proposed';
-
-    /** an die Zentrale vorgeschlagene Wörter: [ Wort => Zeitpunkt ] */
-    public static function proposed(): array {
-        return (array) get_option( self::PROPOSED, [] );
-    }
-
-    public static function mark_proposed( array $terms ): void {
-        $list = self::proposed();
-        foreach ( $terms as $t ) {
-            $list[ (string) $t ] = time();
-        }
-        update_option( self::PROPOSED, array_slice( $list, -2000, null, true ), false );
-    }
-
     /** ausgeblendete Wortvorschläge */
     public static function ignored(): array {
         return array_values( array_filter( array_map( 'strval', (array) get_option( self::IGNORED, [] ) ) ) );

@@ -32,12 +32,12 @@ Die Admin-Seite prüft beim Öffnen, ob der Zeitstempel abrufbar ist. Ist er es 
 
 ## Zentrale Wortliste: Vorschläge und Freigabe
 
-**fgr.design ist die Zentrale** (in deren `wp-config.php`: `define( 'FGR_ANTISPAM_HUB', true );`). Alle anderen Seiten schlagen nur vor.
+**fgr.design ist die Zentrale** (in deren `wp-config.php`: `define( 'FGR_ANTISPAM_HUB', true );`). Es gibt **bewusst keine Verbindung** zwischen den Seiten: Wortvorschläge werden per Copy & Paste übertragen.
 
 1. **Worthäufigkeiten** (jede Seite): `{prefix}fgr_spamterms` zählt Wörter und Wortpaare aus Spam (blockiert und nicht als „kein Spam“ bewertet, oder als Spam bewertet) über 12 Monate – ohne Bezug zur Einsendung, unabhängig von der Aufbewahrungsfrist der Einzeleinträge. Beim Update werden sie aus dem vorhandenen Protokoll nachgetragen.
-2. **Wortvorschläge** (Reiter Auswertung): Filter nach Mindestanzahl Treffer (Standard 10), Suchtext, Wörter/Wortpaare, Sortierung (häufigste, zuletzt, alphabetisch), Anzahl. Wörter, die auch in echten Anfragen des Protokolls vorkommen, sind standardmäßig ausgeblendet. Begriffe, die schon in der Sperrliste stehen, erscheinen nicht. Einzelne Wörter lassen sich ausblenden (Option `fgr_antispam_ignored`).
-3. **Vorschlagen**: „Ausgewählte an fgr.design vorschlagen“ schickt per `POST https://fgr.design/wp-json/fgr-antispam/v1/propose` nur `{ source: <Domain>, terms: { Wort: Treffer } }` (Einstellung `hub_url`, nur https). Vorgeschlagene Wörter werden markiert (Option `fgr_antispam_proposed`).
-4. **Zentrale** (fgr.design, FGR Plugins → Antispam-Zentrale, nur @fgr.design-Administratoren): `{prefix}fgr_spamhub` mit Reitern Vorschläge / Freigegeben / Abgelehnt. Je Begriff: Treffer gesamt, Anzahl Seiten, Treffer je Seite (je Seite zählt die neueste gemeldete Zahl, nicht doppelt). Filter nach Mindesttreffern, Mindestzahl Seiten, Suchtext, Gruppe; Sortierung. Freigeben (mit Gruppe), ablehnen, aus der Liste nehmen, von Hand freigeben (bis 6 Wörter). Ein Vorschlag ändert die Liste nie. Der Endpunkt ist offen, aber begrenzt (30 Vorschläge je IP und Stunde, höchstens 200 Begriffe, 64 KB, nur Wörter/Wortpaare aus Buchstaben und Ziffern).
+2. **Wortvorschläge** (Reiter Auswertung, nur @fgr.design-Administratoren): Filter nach Mindestanzahl Treffer (Standard 10), Suchtext, Wörter/Wortpaare, Sortierung (häufigste, zuletzt, alphabetisch), Anzahl. Wörter, die auch in echten Anfragen des Protokolls vorkommen, sind standardmäßig ausgeblendet. Begriffe, die schon in der Sperrliste stehen, erscheinen nicht. Einzelne Wörter lassen sich ausblenden (Option `fgr_antispam_ignored`).
+3. **Kopieren**: „Ausgewählte kopieren“ legt `# Seite: <Domain>` und je Zeile `Wort<Tab>Treffer` in die Zwischenablage (und zeigt den Text zum manuellen Kopieren).
+4. **Zentrale** (fgr.design, FGR Plugins → Antispam-Zentrale, nur @fgr.design-Administratoren): Text unter „Begriffe einfügen“ einfügen, als Vorschlag oder direkt freigeben, optional mit Gruppe. Trennzeichen Tab, „;“ oder „|“, Zahl optional, bis 6 Wörter je Begriff. `{prefix}fgr_spamhub` mit Reitern Vorschläge / Freigegeben / Abgelehnt; je Begriff Treffer gesamt, Anzahl Seiten, Treffer je Seite (je Seite zählt die neueste eingefügte Zahl, nicht doppelt). Filter nach Mindesttreffern, Mindestzahl Seiten, Suchtext, Gruppe; Sortierung. Freigeben (mit Gruppe), ablehnen, aus der Liste nehmen.
 5. **Veröffentlichen**: Ein Cronjob auf dem FGR-Server holt alle 10 Minuten `wp fgr-spam hub-export` von fgr.design und schreibt `fgr-plugins-api.fgr.design/antispam/blocklist.txt` (Gruppen als `#`-Überschriften). Die Zentrale zeigt, ob die öffentliche Liste der Freigabe entspricht.
 
 Die Deinstallation auf der Zentrale löscht `{prefix}fgr_spamhub` nicht.
@@ -61,7 +61,7 @@ Ohne Haken wird nichts gespeichert. Beim Abschalten bleiben vorhandene Daten bis
 
 Sichtbar nur für Administratoren mit einer `@fgr.design`-Adresse (Filter `fgr_antispam_can_manage`). Andere Administratoren sehen nur einen Hinweis, ihre POSTs werden ignoriert. Das ist ein Sichtschutz, keine Sicherheitsgrenze: Ein Administrator kann ohnehin Benutzer anlegen und Plugins bearbeiten.
 
-Jede Einstellung lässt sich in der `wp-config.php` festlegen, z. B. `define( 'FGR_ANTISPAM_MAX_LINKS', 2 );` (Schlüssel in Großbuchstaben mit Präfix `FGR_ANTISPAM_`: `ENABLED`, `CENTRAL`, `CENTRAL_URL`, `EXCEPTIONS`, `MAX_LINKS`, `BLOCK_SCRIPTS`, `MIN_LENGTH`, `MIN_SECONDS`, `HONEYPOT`, `NAME_FIELDS`, `MESSAGE_FIELDS`, `MESSAGE`, `REPORTING`, `LOG_PASSED`, `RETENTION`, `HUB_URL`). Das Feld ist dann im Backend gesperrt.
+Jede Einstellung lässt sich in der `wp-config.php` festlegen, z. B. `define( 'FGR_ANTISPAM_MAX_LINKS', 2 );` (Schlüssel in Großbuchstaben mit Präfix `FGR_ANTISPAM_`: `ENABLED`, `CENTRAL`, `CENTRAL_URL`, `EXCEPTIONS`, `MAX_LINKS`, `BLOCK_SCRIPTS`, `MIN_LENGTH`, `MIN_SECONDS`, `HONEYPOT`, `NAME_FIELDS`, `MESSAGE_FIELDS`, `MESSAGE`, `REPORTING`, `LOG_PASSED`, `RETENTION`). Das Feld ist dann im Backend gesperrt.
 
 ## WP-CLI
 
@@ -86,7 +86,7 @@ fgr-antispam/
 │   ├── class-fgr-as-rules.php       # Prüfregeln, Zeitstempel, Honeypot
 │   ├── class-fgr-as-log.php         # Protokoll, Zähler, Aufräumen
 │   ├── class-fgr-as-admin.php       # Backend
-│   ├── class-fgr-as-hub.php         # Zentrale (nur fgr.design): Vorschläge, Freigabe, Export
+│   ├── class-fgr-as-hub.php         # Zentrale (nur fgr.design): Einfügen, Freigabe, Export
 │   └── class-fgr-as-cli.php         # WP-CLI
 ├── assets/js/fgr-antispam.js        # Zeitstempel holen
 ├── lib/plugin-update-checker/

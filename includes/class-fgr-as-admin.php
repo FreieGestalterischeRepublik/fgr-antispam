@@ -89,13 +89,10 @@ class FGR_AS_Admin {
             $back = self::filter_args( wp_unslash( $_POST ) );
             $hash = 'fgr-as-entries';
         }
-        if ( in_array( $action, [ 'propose', 'ignore', 'unignore' ], true ) ) {
+        if ( in_array( $action, [ 'ignore', 'unignore' ], true ) ) {
             $terms = array_map( 'sanitize_text_field', (array) wp_unslash( $_POST['terms'] ?? [] ) );
             if ( ! $terms ) {
                 self::notice( 'Keine Wörter ausgewählt.', 'error' );
-            } elseif ( 'propose' === $action ) {
-                $res = self::propose( $terms );
-                self::notice( $res[0], $res[1] ? 'success' : 'error' );
             } else {
                 $n = FGR_AS_Log::set_ignored( $terms, 'ignore' === $action );
                 self::notice( $n . ( 'ignore' === $action ? ' Wort/Wörter ausgeblendet.' : ' Wort/Wörter wieder eingeblendet.' ) );
@@ -422,49 +419,15 @@ class FGR_AS_Admin {
         return $out;
     }
 
-    /**
-     * Ausgewählte Wörter an die Zentrale (fgr.design) schicken. Dort landen sie als Vorschlag und müssen im
-     * Backend von fgr.design freigegeben werden – die zentrale Liste ändert sich dadurch nicht.
-     *
-     * @return array{0:string,1:bool} Meldung, Erfolg
-     */
-    private static function propose( array $terms ): array {
-        $hub = untrailingslashit( FGR_AS_Config::get( 'hub_url' ) );
-        if ( 'https' !== wp_parse_url( $hub, PHP_URL_SCHEME ) ) {
-            return [ 'Keine gültige Adresse der Zentrale (nur https).', false ];
-        }
-        $found = FGR_AS_Log::term_hits( $terms );
-        if ( ! $found ) {
-            return [ 'Die ausgewählten Wörter sind nicht in der Statistik dieser Seite.', false ];
-        }
-        $response = wp_safe_remote_post( $hub . '/wp-json/fgr-antispam/v1/propose', [
-            'timeout' => 10,
-            'headers' => [ 'Content-Type' => 'application/json' ],
-            'body'    => wp_json_encode( [
-                'source' => (string) wp_parse_url( home_url(), PHP_URL_HOST ),
-                'terms'  => $found, // [ Wort => Treffer ] – nur Wörter aus Spam, keine Einsendungen
-            ] ),
-        ] );
-        $code = is_wp_error( $response ) ? 0 : (int) wp_remote_retrieve_response_code( $response );
-        $body = is_wp_error( $response ) ? [] : (array) json_decode( (string) wp_remote_retrieve_body( $response ), true );
-        if ( 200 !== $code ) {
-            $why = is_wp_error( $response ) ? $response->get_error_message() : ( $body['message'] ?? 'HTTP ' . $code );
-            return [ 'Vorschlag konnte nicht an ' . $hub . ' gesendet werden: ' . $why, false ];
-        }
-        FGR_AS_Log::mark_proposed( array_keys( $found ) );
-        return [ count( $found ) . ' Wort/Wörter an ' . wp_parse_url( $hub, PHP_URL_HOST ) . ' vorgeschlagen. Freigabe dort unter FGR Plugins → Antispam-Zentrale.', true ];
-    }
-
     private function render_suggestions(): void {
         $sf       = self::sugg_filter( wp_unslash( $_GET ) ); // phpcs:ignore WordPress.Security.NonceVerification
         $res      = FGR_AS_Log::suggestions( $sf );
-        $proposed = FGR_AS_Log::proposed();
         $days     = (int) ( $_GET['days'] ?? 30 ); // phpcs:ignore WordPress.Security.NonceVerification
-        $hub      = (string) wp_parse_url( FGR_AS_Config::get( 'hub_url' ), PHP_URL_HOST );
+        $host     = (string) wp_parse_url( home_url(), PHP_URL_HOST );
         ?>
         <div class="fgr-as-box" id="fgr-as-sugg">
             <h2>Wortvorschläge für die zentrale Liste</h2>
-            <p class="description">Wörter und Wortpaare aus Spam dieser Seite (blockiert oder als Spam bewertet), gezählt über 12 Monate. Begriffe, die schon in der Sperrliste stehen, erscheinen nicht. Ausgewählte Wörter lassen sich an die Zentrale (<?php echo esc_html( $hub ); ?>) vorschlagen – aufgenommen werden sie erst nach Freigabe dort. Die Liste sucht Wortteile, ein Begriff darf keine harmlosen Wörter treffen.</p>
+            <p class="description">Wörter und Wortpaare aus Spam dieser Seite (blockiert oder als Spam bewertet), gezählt über 12 Monate. Begriffe, die schon in der Sperrliste stehen, erscheinen nicht. Ausgewählte Wörter mit „kopieren“ in die Zwischenablage holen und auf fgr.design unter FGR Plugins → Antispam-Zentrale einfügen – es gibt bewusst keine Verbindung zwischen den Seiten. Die Liste sucht Wortteile, ein Begriff darf keine harmlosen Wörter treffen.</p>
             <form method="get" class="fgr-as-filters" action="<?php echo esc_url( admin_url( 'admin.php' ) ); ?>#fgr-as-sugg">
                 <input type="hidden" name="page" value="<?php echo esc_attr( self::PAGE ); ?>">
                 <input type="hidden" name="days" value="<?php echo (int) $days; ?>">
@@ -486,7 +449,7 @@ class FGR_AS_Admin {
                     <?php foreach ( self::sugg_args( wp_unslash( $_GET ) ) as $k => $v ) : // phpcs:ignore WordPress.Security.NonceVerification ?><input type="hidden" name="<?php echo esc_attr( $k ); ?>" value="<?php echo esc_attr( (string) $v ); ?>"><?php endforeach; ?>
                     <p>
                         <?php if ( ! $sf['ignored'] ) : ?>
-                            <button type="submit" name="fgr_as_action" value="propose" class="button button-primary">Ausgewählte an <?php echo esc_html( $hub ); ?> vorschlagen</button>
+                            <button type="button" class="button button-primary" id="fgr-as-copy" data-source="<?php echo esc_attr( $host ); ?>">Ausgewählte kopieren</button>
                             <button type="submit" name="fgr_as_action" value="ignore" class="button">Ausgewählte ausblenden</button>
                         <?php else : ?>
                             <button type="submit" name="fgr_as_action" value="unignore" class="button">Ausgewählte wieder einblenden</button>
@@ -498,20 +461,56 @@ class FGR_AS_Admin {
                         <tbody>
                         <?php foreach ( $res['rows'] as $r ) : ?>
                             <tr>
-                                <th class="check-column"><input type="checkbox" class="fgr-as-term" name="terms[]" value="<?php echo esc_attr( $r['term'] ); ?>"></th>
+                                <th class="check-column"><input type="checkbox" class="fgr-as-term" name="terms[]" value="<?php echo esc_attr( $r['term'] ); ?>" data-hits="<?php echo (int) $r['hits']; ?>"></th>
                                 <td><code><?php echo esc_html( $r['term'] ); ?></code></td>
                                 <td style="text-align:right"><strong><?php echo (int) $r['hits']; ?></strong></td>
                                 <td><?php echo esc_html( wp_date( 'd.m.Y', (int) strtotime( $r['last_seen'] . ' 12:00 UTC' ) ) ); ?></td>
                                 <td style="font-size:12px">
                                     <?php if ( $r['ham'] ) : ?><span class="fgr-as-warn">auch in <?php echo (int) $r['ham']; ?> echten Anfrage(n)</span><?php endif; ?>
                                     <?php if ( ( function_exists( 'mb_strlen' ) ? mb_strlen( $r['term'] ) : strlen( $r['term'] ) ) < 5 ) : ?><span class="fgr-as-warn">kurz – trifft leicht harmlose Wörter</span><?php endif; ?>
-                                    <?php if ( isset( $proposed[ $r['term'] ] ) ) : ?><span class="fgr-as-badge r-passed">vorgeschlagen <?php echo esc_html( wp_date( 'd.m.Y', (int) $proposed[ $r['term'] ] ) ); ?></span><?php endif; ?>
                                 </td>
                             </tr>
                         <?php endforeach; ?>
                         </tbody>
                     </table>
                 </form>
+                <div id="fgr-as-copied" style="display:none;margin-top:12px">
+                    <p class="fgr-as-ok" id="fgr-as-copied-msg"></p>
+                    <textarea readonly rows="6" class="large-text code" onclick="this.select()"></textarea>
+                </div>
+                <script>
+                ( function () {
+                    var btn = document.getElementById( 'fgr-as-copy' );
+                    if ( ! btn ) { return; }
+                    btn.addEventListener( 'click', function () {
+                        var lines = [];
+                        document.querySelectorAll( '.fgr-as-term:checked' ).forEach( function ( c ) {
+                            lines.push( c.value + '\t' + c.getAttribute( 'data-hits' ) );
+                        } );
+                        var box = document.getElementById( 'fgr-as-copied' ), area = box.querySelector( 'textarea' ), msg = document.getElementById( 'fgr-as-copied-msg' );
+                        if ( ! lines.length ) {
+                            box.style.display = 'block'; msg.className = 'fgr-as-warn'; msg.textContent = 'Keine Wörter ausgewählt.'; area.value = '';
+                            return;
+                        }
+                        // erste Zeile: Seite, damit die Zentrale die Treffer zuordnen kann
+                        var text = '# Seite: ' + btn.getAttribute( 'data-source' ) + '\n' + lines.join( '\n' );
+                        area.value = text;
+                        box.style.display = 'block';
+                        msg.className = 'fgr-as-muted';
+                        msg.textContent = lines.length + ' Wort/Wörter – Text unten markieren und kopieren, falls die Zwischenablage nicht reagiert. Auf fgr.design unter FGR Plugins → Antispam-Zentrale einfügen.';
+                        var done = function ( ok ) {
+                            msg.className = ok ? 'fgr-as-ok' : 'fgr-as-muted';
+                            msg.textContent = ( ok ? '✓ ' + lines.length + ' Wort/Wörter in die Zwischenablage kopiert. ' : 'Bitte den Text unten markieren und kopieren. ' ) + 'Auf fgr.design unter FGR Plugins → Antispam-Zentrale einfügen.';
+                        };
+                        if ( navigator.clipboard && window.isSecureContext ) {
+                            navigator.clipboard.writeText( text ).then( function () { done( true ); }, function () { area.select(); done( false ); } );
+                        } else {
+                            area.select();
+                            done( document.execCommand && document.execCommand( 'copy' ) );
+                        }
+                    } );
+                } )();
+                </script>
             <?php endif; ?>
         </div>
         <?php

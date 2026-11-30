@@ -2,7 +2,7 @@
 /**
  * Plugin Name:  FGR Antispam
  * Description:  Ein Plugin der Freien Gestalterischen Republik. Schützt Contact-Form-7-Formulare vor Spam, komplett lokal ohne externe Dienste: zentrale Wortliste, Link-, Zeichensatz-, Längen- und Zeitprüfung, Honeypot, optionales Spam-Protokoll.
- * Version:      1.2.0
+ * Version:      1.3.0
  * Author:       Freie Gestalterische Republik
  * Author URI:   https://fgr.design
  * License:      GPL-2.0-or-later
@@ -13,7 +13,7 @@
 
 defined( 'ABSPATH' ) || exit;
 
-define( 'FGR_AS_VERSION', '1.2.0' );
+define( 'FGR_AS_VERSION', '1.3.0' );
 define( 'FGR_AS_FILE', __FILE__ );
 define( 'FGR_AS_DIR', plugin_dir_path( __FILE__ ) );
 define( 'FGR_AS_URL', plugin_dir_url( __FILE__ ) );

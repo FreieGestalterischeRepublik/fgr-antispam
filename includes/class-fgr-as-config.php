@@ -15,7 +15,6 @@ class FGR_AS_Config {
         'enabled'        => true,
         'central'        => true,
         'central_url'    => 'https://fgr-plugins-api.fgr.design/antispam/blocklist.txt',
-        'hub_url'        => 'https://fgr.design', // Zentrale: nimmt Wortvorschläge entgegen (FGR Antispam im Hub-Modus)
         'exceptions'     => '',            // ein Begriff pro Zeile
         'max_links'      => 1,
         'block_scripts'  => true,          // kyrillisch, chinesisch
