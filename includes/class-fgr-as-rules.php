@@ -149,6 +149,15 @@ class FGR_AS_Rules {
         $messages = self::values( $data, FGR_AS_Config::lines( $c['message_fields'], true ) );
         $all      = self::values( $data );
 
+        // HTML oder BBCode in einem Feld – auch in den rohen POST-Daten, falls CF7 etwas herausfiltert
+        if ( $c['block_html'] ) {
+            foreach ( array_merge( $all, self::values( $raw ) ) as $v ) {
+                if ( self::has_html( $v ) ) {
+                    return 'html';
+                }
+            }
+        }
+
         // Adresse im Namensfeld
         foreach ( $names as $v ) {
             if ( preg_match( '~https?://|www\.|\.(com|net|org|ru|cn|info|biz|xyz|top)\b~i', $v ) ) {
@@ -190,6 +199,19 @@ class FGR_AS_Rules {
             return 'blocklist';
         }
         return '';
+    }
+
+    /**
+     * HTML-Tags (auch als &lt;…&gt;) oder BBCode-Links. „<3“ oder „a < b und c > d“ zählen nicht: Es muss ein
+     * bekannter Tag-Name direkt nach „<“ folgen und bis „>“ nur Attribute.
+     */
+    public static function has_html( string $v ): bool {
+        $tags = 'a|abbr|b|big|blockquote|body|br|center|code|div|em|embed|font|form|h[1-6]|head|hr|html|i|iframe|img|input|li|link|meta|object|ol|p|pre|s|script|small|span|strike|strong|style|sub|sup|svg|table|tbody|td|th|tr|u|ul|video';
+        // Tag-Name direkt nach „<“ bzw. „</“, danach nur Attribute (name, name=wert, name="wert") bis „>“
+        $attr = '(?:\s+[a-z][a-z0-9_:-]*(?:\s*=\s*(?:"[^"]*"|\'[^\']*\'|[^\s"\'<>]+))?)*';
+        return (bool) preg_match( '~</?(?:' . $tags . ')' . $attr . '\s*/?>~i', $v )
+            || (bool) preg_match( '~&lt;\s*/?\s*(?:a|img|script|iframe)\b~i', $v )
+            || (bool) preg_match( '~\[(?:url|link|img)(?:=[^\]]*)?\]~i', $v );
     }
 
     /** Zeitstempel nach dem Versand als verbraucht merken (24 Std., solange er gültig wäre) */
@@ -288,6 +310,7 @@ class FGR_AS_Rules {
             'links'       => (int) preg_match_all( '~https?://|www\.~i', $text ),
             'len'         => $len,
             'script'      => (bool) preg_match( '/[\p{Cyrillic}\p{Han}]/u', $all ),
+            'html'        => self::has_html( $all ),
             'latin_ratio' => $letters ? (int) round( 100 * $latin / $letters ) : 100,
             'honeypot'    => '' !== trim( (string) ( $raw[ self::F_HONEY ] ?? '' ) ),
         ];

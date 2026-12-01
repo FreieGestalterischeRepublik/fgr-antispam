@@ -29,6 +29,7 @@ class FGR_AS_Log {
         'too_fast'  => 'zu schnell abgeschickt',
         'name_url'  => 'Adresse im Namensfeld',
         'script'    => 'kyrillische oder chinesische Zeichen',
+        'html'      => 'HTML oder BBCode im Text',
         'links'     => 'zu viele Links',
         'too_short' => 'Nachricht zu kurz',
         'blocklist' => 'Begriff aus der Sperrliste',
@@ -156,9 +157,11 @@ class FGR_AS_Log {
         }
     }
 
-    /** Textauszug: höchstens 200 Zeichen, ohne E-Mail-Adressen und Telefonnummern */
+    /**
+     * Textauszug: höchstens 200 Zeichen, ohne E-Mail-Adressen und Telefonnummern. HTML bleibt als Text erhalten,
+     * damit man im Protokoll sieht, was geschickt wurde – ausgegeben wird es immer maskiert (esc_html).
+     */
     public static function excerpt( string $text ): string {
-        $text = wp_strip_all_tags( $text );
         $text = preg_replace( '/[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+/u', '[E-Mail]', $text );
         $text = preg_replace( '/(?<!\w)\+?\(?\d[\d\s\/\-().]{5,}\d(?!\w)/u', '[Telefon]', $text );
         $text = trim( preg_replace( '/\s+/u', ' ', $text ) );
@@ -408,6 +411,9 @@ class FGR_AS_Log {
         }
         if ( isset( $s['len'] ) ) {
             $out[] = $s['len'] . ' Zeichen';
+        }
+        if ( ! empty( $s['html'] ) ) {
+            $out[] = 'HTML';
         }
         if ( ! empty( $s['script'] ) ) {
             $out[] = 'fremde Zeichen';

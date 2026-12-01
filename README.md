@@ -12,6 +12,7 @@ Alle Regeln laufen im CF7-Filter `wpcf7_spam` (Priorität 9, vor den eigenen Pr�
 | `no_token` | kein gültiger, signierter Zeitstempel – Formular nicht geladen (Bot sendet direkt an den CF7-Endpunkt), Signatur falsch, älter als 24 Std. oder schon für eine verschickte Nachricht verwendet | mit Zeitprüfung |
 | `too_fast` | schneller abgeschickt als die Mindestzeit | 3 s |
 | `name_url` | Adresse im Namensfeld | an |
+| `html` | HTML-Tags (`<a href=…>`, `<img>`, `<script>`, `<div>`, `</p>` …, auch als `&lt;a`) oder BBCode-Links (`[url=…]`, `[link]`, `[img]`) in einem Feld – die Nachricht wird als Spam abgelehnt. „<3“ oder „a < b“ zählen nicht (Tag-Name direkt nach „<“, bis „>“ nur Attribute) | an |
 | `script` | kyrillische oder chinesische Zeichen in einem Feld | an |
 | `links` | mehr Links in der Nachricht als erlaubt (`https?://`, `www.`) | max. 1 |
 | `too_short` | Nachricht kürzer als die Mindestlänge (eine leere Nachricht blockt nicht) | 10 Zeichen |
@@ -46,7 +47,7 @@ Die Deinstallation auf der Zentrale löscht `{prefix}fgr_spamhub` nicht.
 
 Zwei Schalter: **blockierte Einsendungen** und **durchgelassene Einsendungen** protokollieren (ab v1.1.0). Durchgelassene zu protokollieren zeigt Spam, der durch die Regeln gerutscht ist, ohne dass der Kunde ihn melden muss – das sind aber echte Anfragen, also vorher mit dem Datenschutzbeauftragten abstimmen.
 
-- `{prefix}fgr_spamlog`: Zeit (UTC), Formular, Ergebnis (`blocked`/`passed`), Regel, Bewertung durch FGR (`spam`/`ham`), IP als HMAC-Hash, Textauszug (max. 200 Zeichen, E-Mail-Adressen und Telefonnummern ersetzt), Messwerte als JSON (`secs` bis zum Absenden, `links`, `len`, `script`, `latin_ratio`, `honeypot`). Gelöscht nach 1–30 Tagen (Standard 14) per täglichem WP-Cron.
+- `{prefix}fgr_spamlog`: Zeit (UTC), Formular, Ergebnis (`blocked`/`passed`), Regel, Bewertung durch FGR (`spam`/`ham`), IP als HMAC-Hash, Textauszug (max. 200 Zeichen, E-Mail-Adressen und Telefonnummern ersetzt, HTML bleibt als Text sichtbar und wird nur maskiert ausgegeben), Messwerte als JSON (`secs` bis zum Absenden, `links`, `len`, `script`, `latin_ratio`, `honeypot`). Gelöscht nach 1–30 Tagen (Standard 14) per täglichem WP-Cron.
 - Auszug: die Nachrichtenfelder; ohne Nachrichtenfeld die mehrzeiligen Felder des Formulars. Bei durchgelassenen Einsendungen **nur** diese, keine Namen, Firmen oder anderen Felder. Bei blockierten notfalls alle Textfelder außer Name und E-Mail.
 - `{prefix}fgr_spamcount`: Tageszähler je Formular und Regel (durchgelassen = Regel `passed`) ohne Personenbezug, 12 Monate.
 
@@ -61,7 +62,7 @@ Ohne Haken wird nichts gespeichert. Beim Abschalten bleiben vorhandene Daten bis
 
 Sichtbar nur für Administratoren mit einer `@fgr.design`-Adresse (Filter `fgr_antispam_can_manage`). Andere Administratoren sehen nur einen Hinweis, ihre POSTs werden ignoriert. Das ist ein Sichtschutz, keine Sicherheitsgrenze: Ein Administrator kann ohnehin Benutzer anlegen und Plugins bearbeiten.
 
-Jede Einstellung lässt sich in der `wp-config.php` festlegen, z. B. `define( 'FGR_ANTISPAM_MAX_LINKS', 2 );` (Schlüssel in Großbuchstaben mit Präfix `FGR_ANTISPAM_`: `ENABLED`, `CENTRAL`, `CENTRAL_URL`, `EXCEPTIONS`, `MAX_LINKS`, `BLOCK_SCRIPTS`, `MIN_LENGTH`, `MIN_SECONDS`, `HONEYPOT`, `NAME_FIELDS`, `MESSAGE_FIELDS`, `MESSAGE`, `REPORTING`, `LOG_PASSED`, `RETENTION`). Das Feld ist dann im Backend gesperrt.
+Jede Einstellung lässt sich in der `wp-config.php` festlegen, z. B. `define( 'FGR_ANTISPAM_MAX_LINKS', 2 );` (Schlüssel in Großbuchstaben mit Präfix `FGR_ANTISPAM_`: `ENABLED`, `CENTRAL`, `CENTRAL_URL`, `EXCEPTIONS`, `MAX_LINKS`, `BLOCK_SCRIPTS`, `BLOCK_HTML`, `MIN_LENGTH`, `MIN_SECONDS`, `HONEYPOT`, `NAME_FIELDS`, `MESSAGE_FIELDS`, `MESSAGE`, `REPORTING`, `LOG_PASSED`, `RETENTION`). Das Feld ist dann im Backend gesperrt.
 
 ## WP-CLI
 

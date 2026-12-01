@@ -18,6 +18,7 @@ class FGR_AS_Config {
         'exceptions'     => '',            // ein Begriff pro Zeile
         'max_links'      => 1,
         'block_scripts'  => true,          // kyrillisch, chinesisch
+        'block_html'     => true,          // HTML-Tags oder BBCode-Links in einem Feld
         'min_length'     => 10,
         'min_seconds'    => 3,             // 0 = Zeitprüfung aus
         'honeypot'       => true,
