@@ -45,24 +45,28 @@ Die Deinstallation auf der Zentrale löscht `{prefix}fgr_spamhub` nicht.
 
 ## Protokoll (optional, Standard aus)
 
-Zwei Schalter: **blockierte Einsendungen** und **durchgelassene Einsendungen** protokollieren (ab v1.1.0). Durchgelassene zu protokollieren zeigt Spam, der durch die Regeln gerutscht ist, ohne dass der Kunde ihn melden muss – das sind aber echte Anfragen, also vorher mit dem Datenschutzbeauftragten abstimmen.
+- **Blockierte Einsendungen** protokollieren, aufbewahren 1–30 Tage (Standard 14, Einstellung `retention`).
+- **Durchgelassene Einsendungen** protokollieren, aufbewahren 1–730 Tage (Standard 365, `retention_passed`). Ihr IP-Hash wird schon nach der Frist der blockierten entfernt.
+- **Vollständige Anfragen speichern** (`store_full`, Standard aus): durchgelassene Einsendungen mit allen Formularfeldern (Name, E-Mail, Telefon, Nachricht …) in der Spalte `fields` (JSON), im Protokoll per Klick ansehbar, durchsuchbar und im CSV-Export – ersetzt Flamingo. Das sind echte Anfragen mit Kontaktdaten: vorher mit dem Datenschutzbeauftragten abstimmen.
 
-- `{prefix}fgr_spamlog`: Zeit (UTC), Formular, Ergebnis (`blocked`/`passed`), Regel, Bewertung durch FGR (`spam`/`ham`), IP als HMAC-Hash, Textauszug (max. 200 Zeichen, E-Mail-Adressen und Telefonnummern ersetzt, HTML bleibt als Text sichtbar und wird nur maskiert ausgegeben), Messwerte als JSON (`secs` bis zum Absenden, `links`, `len`, `script`, `latin_ratio`, `honeypot`). Gelöscht nach 1–30 Tagen (Standard 14) per täglichem WP-Cron.
-- Auszug: die Nachrichtenfelder; ohne Nachrichtenfeld die mehrzeiligen Felder des Formulars. Bei durchgelassenen Einsendungen **nur** diese, keine Namen, Firmen oder anderen Felder. Bei blockierten notfalls alle Textfelder außer Name und E-Mail.
-- `{prefix}fgr_spamcount`: Tageszähler je Formular und Regel (durchgelassen = Regel `passed`) ohne Personenbezug, 12 Monate.
+Tabellen:
 
-Ohne Haken wird nichts gespeichert. Beim Abschalten bleiben vorhandene Daten bis zur Frist. Das Update von v1.0.0 ergänzt die Spalten per `dbDelta` (Option `fgr_antispam_db` = 2), vorhandene Einträge gelten als blockiert.
+- `{prefix}fgr_spamlog`: Zeit (UTC), Formular, Ergebnis (`blocked`/`passed`), Regel, Bewertung durch FGR (`spam`/`ham`), IP als HMAC-Hash, Textauszug (max. 200 Zeichen, E-Mail-Adressen und Telefonnummern ersetzt, HTML bleibt als Text sichtbar und wird nur maskiert ausgegeben), Messwerte als JSON (`secs` bis zum Absenden, `links`, `len`, `script`, `html`, `latin_ratio`, `honeypot`), bei vollständiger Speicherung `fields`. Aufräumen täglich per WP-Cron.
+- Auszug: die Nachrichtenfelder; ohne Nachrichtenfeld die mehrzeiligen Felder des Formulars. Bei blockierten notfalls alle Textfelder außer Name und E-Mail.
+- `{prefix}fgr_spamcount`: Tageszähler je Formular und Regel (durchgelassen = Regel `passed`) ohne Personenbezug, **dauerhaft** (Grundlage des Überblicks, Zeitraum bis „gesamt“).
+
+Ohne Haken wird nichts gespeichert. Beim Abschalten bleiben vorhandene Daten bis zur Frist. Datenbank-Updates laufen per `dbDelta` automatisch (Option `fgr_antispam_db`).
 
 ## Backend und Zugriff
 
 *FGR Plugins → Antispam*, zwei Reiter:
 
-- **Auswertung**: Zeitraum (7/30/90 Tage, 12 Monate), Kennzahlen (Einsendungen, blockiert mit Quote, durchgelassen, nicht bewertet, durchgerutschter Spam, Fehlalarme), Verlauf pro Tag, Gründe und Formulare (verlinkt auf den Filter), Protokoll mit Filtern (Ergebnis, Bewertung, Grund, Formular, Suchtext; werden beide Arten protokolliert, mit den Reitern „Durchgelassen“ und „Blockiert“ statt der Ergebnis-Auswahl), Einträge als „Spam“/„kein Spam“ markieren (durchgerutschter Spam wird gelb hervorgehoben), CSV-Export (Semikolon, UTF-8 mit BOM, Formelschutz), **Wortvorschläge**: Wörter und Wortpaare aus mindestens zwei Spam-Einträgen, die in keiner durchgelassenen oder als „kein Spam“ bewerteten Einsendung vorkommen und noch nicht in der Sperrliste stehen.
-- **Einstellungen**: Status (CF7, zentrale Liste, Zeitstempel-Selbsttest), Einstellungen, Text testen, Textbaustein für die Datenschutzerklärung (passt sich den Protokoll-Schaltern an).
+- **Auswertung**: Zeitraum (7/30/90 Tage, 12 Monate, gesamt), Kennzahlen (Einsendungen, blockiert mit Quote, durchgelassen, nicht bewertet, durchgerutschter Spam, Fehlalarme), Verlauf pro Tag, Gründe und Formulare (verlinkt auf den Filter), Protokoll mit Filtern (Ergebnis, Bewertung, Grund, Formular, Suchtext; werden beide Arten protokolliert, mit den Reitern „Durchgelassen“ und „Blockiert“ statt der Ergebnis-Auswahl), Einträge als „Spam“/„kein Spam“ markieren (durchgerutschter Spam wird gelb hervorgehoben), CSV-Export (Semikolon, UTF-8 mit BOM, Formelschutz), **Wortvorschläge**: Wörter und Wortpaare aus mindestens zwei Spam-Einträgen, die in keiner durchgelassenen oder als „kein Spam“ bewerteten Einsendung vorkommen und noch nicht in der Sperrliste stehen.
+- **Einstellungen**: Status (CF7, zentrale Liste, Zeitstempel-Selbsttest), Einstellungen (mit Erklärung, welche CF7-Felder als Name/Nachricht eingetragen werden sollen und welche nicht), Text testen, Textbaustein für die Datenschutzerklärung (passt sich den Protokoll-Schaltern an).
 
 Sichtbar nur für Administratoren mit einer `@fgr.design`-Adresse (Filter `fgr_antispam_can_manage`). Andere Administratoren sehen nur einen Hinweis, ihre POSTs werden ignoriert. Das ist ein Sichtschutz, keine Sicherheitsgrenze: Ein Administrator kann ohnehin Benutzer anlegen und Plugins bearbeiten.
 
-Jede Einstellung lässt sich in der `wp-config.php` festlegen, z. B. `define( 'FGR_ANTISPAM_MAX_LINKS', 2 );` (Schlüssel in Großbuchstaben mit Präfix `FGR_ANTISPAM_`: `ENABLED`, `CENTRAL`, `CENTRAL_URL`, `EXCEPTIONS`, `MAX_LINKS`, `BLOCK_SCRIPTS`, `BLOCK_HTML`, `MIN_LENGTH`, `MIN_SECONDS`, `HONEYPOT`, `NAME_FIELDS`, `MESSAGE_FIELDS`, `MESSAGE`, `REPORTING`, `LOG_PASSED`, `RETENTION`). Das Feld ist dann im Backend gesperrt.
+Jede Einstellung lässt sich in der `wp-config.php` festlegen, z. B. `define( 'FGR_ANTISPAM_MAX_LINKS', 2 );` (Schlüssel in Großbuchstaben mit Präfix `FGR_ANTISPAM_`: `ENABLED`, `CENTRAL`, `CENTRAL_URL`, `EXCEPTIONS`, `MAX_LINKS`, `BLOCK_SCRIPTS`, `BLOCK_HTML`, `MIN_LENGTH`, `MIN_SECONDS`, `HONEYPOT`, `NAME_FIELDS`, `MESSAGE_FIELDS`, `MESSAGE`, `REPORTING`, `LOG_PASSED`, `RETENTION`, `RETENTION_PASSED`, `STORE_FULL`). Das Feld ist dann im Backend gesperrt.
 
 ## WP-CLI
 

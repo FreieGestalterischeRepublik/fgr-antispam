@@ -16,7 +16,7 @@ defined( 'ABSPATH' ) || exit;
  */
 class FGR_AS_Log {
 
-    const DB_VERSION = '3';
+    const DB_VERSION = '4';
     const IGNORED    = 'fgr_antispam_ignored';
     const DB_OPTION  = 'fgr_antispam_db';
     const CRON       = 'fgr_antispam_daily';
@@ -77,6 +77,7 @@ class FGR_AS_Log {
   ip_hash char(64) NOT NULL DEFAULT '',
   excerpt varchar(255) NOT NULL DEFAULT '',
   signals varchar(255) NOT NULL DEFAULT '',
+  fields longtext NULL,
   PRIMARY KEY  (id),
   KEY created_at (created_at),
   KEY form_rule (form_id,rule),
@@ -131,8 +132,9 @@ class FGR_AS_Log {
      *
      * @param string $rule    Regel-Kennung, bei durchgelassenen „passed“
      * @param array  $signals Messwerte (siehe FGR_AS_Rules::signals)
+     * @param array  $fields  alle Felder [ Feld => Wert ] – nur bei durchgelassenen mit „store_full“
      */
-    public static function add( int $form_id, string $rule, string $ip, string $text, array $signals = [] ): void {
+    public static function add( int $form_id, string $rule, string $ip, string $text, array $signals = [], array $fields = [] ): void {
         $passed = 'passed' === $rule;
         if ( ! FGR_AS_Config::get( $passed ? 'log_passed' : 'reporting' ) ) {
             return;
@@ -147,7 +149,8 @@ class FGR_AS_Log {
             'ip_hash'    => '' === $ip ? '' : hash_hmac( 'sha256', $ip, FGR_AS_Config::secret() ),
             'excerpt'    => self::excerpt( $text ),
             'signals'    => substr( (string) wp_json_encode( $signals ), 0, 255 ),
-        ], [ '%s', '%d', '%s', '%s', '%s', '%s', '%s' ] );
+            'fields'     => $passed && $fields && FGR_AS_Config::get( 'store_full' ) ? substr( (string) wp_json_encode( $fields, JSON_UNESCAPED_UNICODE ), 0, 65535 ) : null,
+        ], [ '%s', '%d', '%s', '%s', '%s', '%s', '%s', '%s' ] );
         $wpdb->query( $wpdb->prepare(
             'INSERT INTO ' . self::table( 'count' ) . ' (day, form_id, rule, hits) VALUES (%s, %d, %s, 1) ON DUPLICATE KEY UPDATE hits = hits + 1',
             gmdate( 'Y-m-d', $now ), $form_id, $rule
@@ -168,12 +171,18 @@ class FGR_AS_Log {
         return function_exists( 'mb_substr' ) ? mb_substr( $text, 0, 200, 'UTF-8' ) : substr( $text, 0, 200 );
     }
 
-    /** täglich: Einzeleinträge nach der Frist, Zähler nach 12 Monaten löschen */
+    /**
+     * täglich: blockierte Einträge nach ihrer Frist löschen, durchgelassene nach ihrer eigenen Frist; bei
+     * durchgelassenen schon nach der Frist der blockierten den IP-Hash entfernen. Die Tageszähler (Überblick)
+     * bleiben dauerhaft – reine Zahlen ohne Personenbezug.
+     */
     public static function cleanup(): void {
         global $wpdb;
-        $days = FGR_AS_Config::get( 'retention' );
-        $wpdb->query( $wpdb->prepare( 'DELETE FROM ' . self::table() . ' WHERE created_at < %s', gmdate( 'Y-m-d H:i:s', time() - $days * DAY_IN_SECONDS ) ) );
-        $wpdb->query( $wpdb->prepare( 'DELETE FROM ' . self::table( 'count' ) . ' WHERE day < %s', gmdate( 'Y-m-d', time() - self::COUNT_DAYS * DAY_IN_SECONDS ) ) );
+        $blocked = time() - FGR_AS_Config::get( 'retention' ) * DAY_IN_SECONDS;
+        $passed  = time() - FGR_AS_Config::get( 'retention_passed' ) * DAY_IN_SECONDS;
+        $wpdb->query( $wpdb->prepare( 'DELETE FROM ' . self::table() . " WHERE result <> 'passed' AND created_at < %s", gmdate( 'Y-m-d H:i:s', $blocked ) ) );
+        $wpdb->query( $wpdb->prepare( 'DELETE FROM ' . self::table() . " WHERE result = 'passed' AND created_at < %s", gmdate( 'Y-m-d H:i:s', $passed ) ) );
+        $wpdb->query( $wpdb->prepare( 'UPDATE ' . self::table() . " SET ip_hash = '' WHERE result = 'passed' AND ip_hash <> '' AND created_at < %s", gmdate( 'Y-m-d H:i:s', $blocked ) ) );
         $wpdb->query( $wpdb->prepare( 'DELETE FROM ' . self::table( 'terms' ) . ' WHERE hits = 0 OR last_seen < %s', gmdate( 'Y-m-d', time() - self::COUNT_DAYS * DAY_IN_SECONDS ) ) );
     }
 
@@ -241,7 +250,8 @@ class FGR_AS_Log {
             $w[] = $wpdb->prepare( 'verdict = %s', 'none' === $f['verdict'] ? '' : ( 'spam' === $f['verdict'] ? 'spam' : 'ham' ) );
         }
         if ( isset( $f['q'] ) && '' !== trim( (string) $f['q'] ) ) {
-            $w[] = $wpdb->prepare( 'excerpt LIKE %s', '%' . $wpdb->esc_like( trim( (string) $f['q'] ) ) . '%' );
+            $like = '%' . $wpdb->esc_like( trim( (string) $f['q'] ) ) . '%';
+            $w[]  = $wpdb->prepare( '(excerpt LIKE %s OR fields LIKE %s)', $like, $like );
         }
         return implode( ' AND ', $w );
     }
@@ -250,7 +260,7 @@ class FGR_AS_Log {
     public static function entries( array $filter, int $limit = 50, int $offset = 0 ): array {
         global $wpdb;
         // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
-        return $wpdb->get_results( 'SELECT id, created_at, form_id, result, rule, verdict, ip_hash, excerpt, signals FROM ' . self::table() . ' WHERE ' . self::where( $filter ) . ' ORDER BY id DESC LIMIT ' . max( 1, $limit ) . ' OFFSET ' . max( 0, $offset ), ARRAY_A );
+        return $wpdb->get_results( 'SELECT id, created_at, form_id, result, rule, verdict, ip_hash, excerpt, signals, fields FROM ' . self::table() . ' WHERE ' . self::where( $filter ) . ' ORDER BY id DESC LIMIT ' . max( 1, $limit ) . ' OFFSET ' . max( 0, $offset ), ARRAY_A );
     }
 
     public static function count_entries( array $filter ): int {
@@ -389,6 +399,18 @@ class FGR_AS_Log {
             $prev = $keep ? $w : '';
         }
         return array_keys( $out );
+    }
+
+    /** erster Tag in den Zählern (für den Zeitraum „gesamt“) */
+    public static function first_day(): string {
+        global $wpdb;
+        return (string) ( $wpdb->get_var( 'SELECT MIN(day) FROM ' . self::table( 'count' ) ) ?: gmdate( 'Y-m-d' ) );
+    }
+
+    /** gespeicherte Felder einer vollständigen Anfrage */
+    public static function fields_of( $json ): array {
+        $f = json_decode( (string) $json, true );
+        return is_array( $f ) ? $f : [];
     }
 
     public static function form_title( int $id ): string {

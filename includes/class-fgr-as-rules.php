@@ -264,7 +264,8 @@ class FGR_AS_Rules {
                 $spam ? ( self::$hit ?: 'other' ) : 'passed',
                 (string) $submission->get_meta( 'remote_ip' ),
                 $text,
-                self::signals( $data, $raw, $text )
+                self::signals( $data, $raw, $text ),
+                ! $spam && FGR_AS_Config::get( 'store_full' ) ? self::full_fields( $data ) : []
             );
         } catch ( \Throwable $e ) {
             // Protokoll ist Nebensache
@@ -293,6 +294,22 @@ class FGR_AS_Rules {
             $msg = self::values( $data, $areas );
         }
         return implode( ' ', $msg );
+    }
+
+    /** alle Felder einer Einsendung (ohne CF7-interne und eigene) – für „vollständige Anfragen speichern“ */
+    private static function full_fields( array $data ): array {
+        $out = [];
+        foreach ( $data as $key => $value ) {
+            $key = (string) $key;
+            if ( '_' === substr( $key, 0, 1 ) || 0 === strpos( $key, 'fgr_as_' ) ) {
+                continue;
+            }
+            $vals = array_filter( array_map( function ( $v ) {
+                return is_scalar( $v ) ? trim( (string) $v ) : '';
+            }, (array) $value ), 'strlen' );
+            $out[ $key ] = implode( ', ', $vals );
+        }
+        return $out;
     }
 
     /** Messwerte für die Auswertung (ohne personenbezogene Inhalte) */

@@ -27,7 +27,9 @@ class FGR_AS_Config {
         'message'        => '',            // eigener Hinweis bei Ablehnung (leer = Text des Formulars)
         'reporting'      => false,         // blockierte Einsendungen protokollieren
         'log_passed'     => false,         // durchgelassene Einsendungen protokollieren (nur Nachrichtentext)
-        'retention'      => 14,            // Tage, 1–30
+        'retention'      => 14,            // Tage, 1–30: blockierte Einträge; danach auch IP-Hash der durchgelassenen weg
+        'retention_passed' => 365,         // Tage, 1–730: durchgelassene Einträge
+        'store_full'     => false,         // durchgelassene Einsendungen vollständig speichern (alle Felder, statt Flamingo)
     ];
 
     private static $cache = null;
@@ -74,7 +76,13 @@ class FGR_AS_Config {
         }
         if ( is_int( $default ) ) {
             $value = max( 0, (int) $value );
-            return 'retention' === $key ? min( 30, max( 1, $value ) ) : $value;
+            if ( 'retention' === $key ) {
+                return min( 30, max( 1, $value ) );
+            }
+            if ( 'retention_passed' === $key ) {
+                return min( 730, max( 1, $value ) );
+            }
+            return $value;
         }
         return trim( (string) $value );
     }
