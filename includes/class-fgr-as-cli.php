@@ -119,11 +119,13 @@ class FGR_AS_CLI {
      */
     public function test( $args, $assoc ) {
         $c    = FGR_AS_Config::all();
-        $data = [ ( FGR_AS_Config::lines( $c['message_fields'], true )[0] ?? 'your-message' ) => $args[0] ];
+        $data = [ 'nachricht' => $args[0] ];
+        $tags = [ 'nachricht' => 'textarea' ];
         if ( isset( $assoc['name'] ) ) {
-            $data[ FGR_AS_Config::lines( $c['name_fields'], true )[0] ?? 'your-name' ] = $assoc['name'];
+            $data['name'] = $assoc['name'];
+            $tags['name'] = 'text';
         }
-        $rule = FGR_AS_Rules::evaluate( $data, [], null, [ 'min_seconds' => 0, 'honeypot' => false ] );
+        $rule = FGR_AS_Rules::evaluate( $data, [], null, [ 'min_seconds' => 0, 'honeypot' => false, 'name_fields' => '', 'name_exclude' => '', 'message_fields' => '', 'message_exclude' => '' ], $tags );
         if ( '' === $rule ) {
             WP_CLI::success( 'würde durchgehen' );
         } else {

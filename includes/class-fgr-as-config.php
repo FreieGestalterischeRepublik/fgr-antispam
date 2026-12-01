@@ -22,8 +22,10 @@ class FGR_AS_Config {
         'min_length'     => 10,
         'min_seconds'    => 3,             // 0 = Zeitprüfung aus
         'honeypot'       => true,
-        'name_fields'    => 'your-name',   // mehrere mit Komma
-        'message_fields' => 'your-message',
+        'name_fields'    => '',            // leer = automatisch (Textfelder mit „name“ im Feldnamen), sonst feste Liste
+        'name_exclude'   => '',            // nie als Name behandeln
+        'message_fields' => '',            // leer = automatisch (alle [textarea]-Felder), sonst feste Liste
+        'message_exclude' => '',           // nie als Nachricht behandeln (z. B. Felder mit kurzen gültigen Antworten)
         'message'        => '',            // eigener Hinweis bei Ablehnung (leer = Text des Formulars)
         'reporting'      => false,         // blockierte Einsendungen protokollieren
         'log_passed'     => false,         // durchgelassene Einsendungen protokollieren (nur Nachrichtentext)
@@ -84,7 +86,12 @@ class FGR_AS_Config {
             }
             return $value;
         }
-        return trim( (string) $value );
+        $value = trim( (string) $value );
+        // bis v1.5 gespeicherte alte Voreinstellungen bedeuten jetzt „automatisch“
+        if ( ( 'name_fields' === $key && 'your-name' === $value ) || ( 'message_fields' === $key && 'your-message' === $value ) ) {
+            return '';
+        }
+        return $value;
     }
 
     /** Liste aus einem Text (Zeilen oder Komma) */

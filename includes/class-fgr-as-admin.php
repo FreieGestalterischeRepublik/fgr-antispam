@@ -567,7 +567,7 @@ class FGR_AS_Admin {
                     <p class="description">Wird zweimal täglich geladen und zur lokalen Liste unter <a href="<?php echo esc_url( admin_url( 'options-discussion.php' ) ); ?>">Einstellungen → Diskussion → Unzulässige Kommentarschlüssel</a> hinzugefügt (ohne die Datenbank zu ändern). Sie gilt damit auch für Kommentare.</p></td></tr>
                 <tr><th><label for="fgr-as-exc">Ausnahmen</label></th><td><textarea id="fgr-as-exc" name="exceptions" rows="4" class="large-text code"<?php echo $lock( 'exceptions' ); ?>><?php echo esc_textarea( $c['exceptions'] ); ?></textarea>
                     <p class="description">Ein Begriff pro Zeile. Diese Begriffe blocken auf dieser Seite nicht (z. B. „SEO“ bei einer Marketing-Agentur).</p></td></tr>
-                <tr><th>Links</th><td>höchstens <input type="number" name="max_links" min="0" value="<?php echo (int) $c['max_links']; ?>" class="small-text"<?php echo $lock( 'max_links' ); ?>> Link(s) in der Nachricht</td></tr>
+                <tr><th>Links</th><td>höchstens <input type="number" name="max_links" min="0" value="<?php echo (int) $c['max_links']; ?>" class="small-text"<?php echo $lock( 'max_links' ); ?>> Link(s) in der Nachricht <span class="description">(0 = keine Links erlaubt, z. B. für Reservierungsformulare; gilt für alle Formulare der Seite)</span></td></tr>
                 <tr><th>Zeichensätze</th><td><label><input type="checkbox" name="block_scripts" value="1" <?php checked( $c['block_scripts'] ); echo $lock( 'block_scripts' ); ?>> kyrillische und chinesische Zeichen sperren</label></td></tr>
                 <tr><th>HTML</th><td><label><input type="checkbox" name="block_html" value="1" <?php checked( $c['block_html'] ); echo $lock( 'block_html' ); ?>> Nachrichten mit HTML oder BBCode sperren</label>
                     <p class="description">HTML-Tags wie <code>&lt;a href=…&gt;</code>, <code>&lt;img&gt;</code>, <code>&lt;script&gt;</code> oder BBCode wie <code>[url=…]</code> in einem beliebigen Feld. Zeichen wie „&lt;3“ oder „a &lt; b“ zählen nicht.</p></td></tr>
@@ -576,13 +576,29 @@ class FGR_AS_Admin {
                     <p class="description">Ohne gültigen Zeitstempel (Formular nicht geladen, z. B. ein Bot sendet direkt) wird die Einsendung ebenfalls abgelehnt.</p></td></tr>
                 <tr><th>Honeypot</th><td><label><input type="checkbox" name="honeypot" value="1" <?php checked( $c['honeypot'] ); echo $lock( 'honeypot' ); ?>> unsichtbares Feld in jedes Formular einfügen</label>
                     <p class="description">Ausschalten, wenn auf dieser Seite schon ein anderes Honeypot-Plugin läuft.</p></td></tr>
-                <tr><th>Feldnamen</th><td><label>Name <input type="text" name="name_fields" value="<?php echo esc_attr( $c['name_fields'] ); ?>" class="regular-text code"<?php echo $lock( 'name_fields' ); ?>></label><br>
-                    <label>Nachricht <input type="text" name="message_fields" value="<?php echo esc_attr( $c['message_fields'] ); ?>" class="regular-text code"<?php echo $lock( 'message_fields' ); ?>></label>
-                    <p class="description">Namen der CF7-Felder, mehrere mit Komma. Der Feldname ist das Wort nach dem Feldtyp im Formular-Tag: <code>[text* your-name]</code> → <code>your-name</code>, <code>[textarea anfrage]</code> → <code>anfrage</code>. Felder, die es in einem Formular nicht gibt, werden dort einfach übersprungen – Felder mehrerer Formulare also ruhig zusammen eintragen.</p>
-                    <p class="description"><strong>Name:</strong> nur Felder, in denen ein Personen- oder Firmenname steht. Geprüft wird, ob darin eine Internetadresse steht (typischer Spam).</p>
-                    <p class="description"><strong>Nachricht:</strong> nur die freien Textfelder, in die man seine Anfrage schreibt (meist ein <code>[textarea]</code>). Dort werden Links gezählt und die Mindestlänge geprüft, und daraus stammt der Auszug im Protokoll.</p>
-                    <p class="description"><strong>Nicht eintragen:</strong> E-Mail, Telefon, Datum, Auswahl- und Ankreuzfelder, Kundennummern – und keine Felder mit kurzen, aber gültigen Antworten (z. B. „Kündigungsgrund: Umzug“), sonst blockiert die Mindestlänge echte Anfragen. HTML, fremde Zeichensätze und die Sperrliste werden ohnehin in <em>allen</em> Feldern geprüft.</p>
-                    <p class="description">Felder in den Formularen dieser Seite: <?php echo esc_html( implode( ', ', self::form_fields() ) ?: '–' ); ?></p></td></tr>
+                <tr><th>Name- und Nachrichtenfelder</th><td>
+                    <p class="description" style="margin-top:0">Drei Prüfungen gelten nur für bestimmte Felder: <strong>Mindestlänge</strong> und <strong>höchstens … Links</strong> nur für die Nachricht (sonst wären „PLZ 50968“ oder ein Link im Feld „Ihre Website“ schon Spam), <strong>Internetadresse</strong> nur im Namen (im Feld „Website“ ist sie normal). Aus der Nachricht stammt auch der Auszug im Protokoll. Alle anderen Prüfungen laufen über alle Felder.</p>
+                    <table class="fgr-as-fieldcfg" style="margin:8px 0">
+                        <tr><td style="padding:4px 10px 4px 0"><strong>Name</strong></td>
+                            <td style="padding:4px 10px 4px 0"><input type="text" name="name_fields" value="<?php echo esc_attr( $c['name_fields'] ); ?>" class="regular-text code" placeholder="automatisch: Textfelder mit „name“"<?php echo $lock( 'name_fields' ); ?>></td>
+                            <td style="padding:4px 0">ausnehmen <input type="text" name="name_exclude" value="<?php echo esc_attr( $c['name_exclude'] ); ?>" class="regular-text code" placeholder="z. B. dateiname"<?php echo $lock( 'name_exclude' ); ?>></td></tr>
+                        <tr><td style="padding:4px 10px 4px 0"><strong>Nachricht</strong></td>
+                            <td style="padding:4px 10px 4px 0"><input type="text" name="message_fields" value="<?php echo esc_attr( $c['message_fields'] ); ?>" class="regular-text code" placeholder="automatisch: alle [textarea]-Felder"<?php echo $lock( 'message_fields' ); ?>></td>
+                            <td style="padding:4px 0">ausnehmen <input type="text" name="message_exclude" value="<?php echo esc_attr( $c['message_exclude'] ); ?>" class="regular-text code" placeholder="z. B. kuendigungsgrund"<?php echo $lock( 'message_exclude' ); ?>></td></tr>
+                    </table>
+                    <p class="description">Normalerweise <strong>leer lassen</strong> – dann erkennt das Plugin die Felder selbst. Feldnamen mit Komma trennen; der Feldname ist das Wort am Ende des Formular-Tags: <code>[textarea anfrage]</code> → <code>anfrage</code>.<br>
+                        <strong>Ausnehmen</strong>, wenn ein großes Textfeld auch kurze, gültige Antworten bekommt (z. B. „Kündigungsgrund: Umzug“ – sonst blockiert die Mindestlänge). Eine <strong>feste Liste</strong> statt der Automatik nur, wenn ein Feld nicht erkannt wird.</p>
+                    <?php $detect = self::detected_fields(); if ( $detect ) : ?>
+                        <table class="widefat striped" style="max-width:900px;margin-top:8px"><thead><tr><th>Formular</th><th>gilt als Name</th><th>gilt als Nachricht</th><th>übrige Felder</th></tr></thead><tbody>
+                            <?php foreach ( $detect as $d ) : ?>
+                                <tr><td><?php echo esc_html( $d['title'] ); ?></td>
+                                    <td><code><?php echo esc_html( implode( ', ', $d['names'] ) ?: '–' ); ?></code></td>
+                                    <td><code><?php echo esc_html( implode( ', ', $d['messages'] ) ?: '–' ); ?></code></td>
+                                    <td style="font-size:12px;color:#646970"><?php echo esc_html( implode( ', ', $d['other'] ) ?: '–' ); ?></td></tr>
+                            <?php endforeach; ?>
+                        </tbody></table>
+                        <p class="description">So werden die Formulare dieser Seite mit den gespeicherten Einstellungen geprüft. Fehlt in einem Formular ein Name- oder Nachrichtenfeld, entfällt dort nur die jeweilige Prüfung.</p>
+                    <?php endif; ?></td></tr>
                 <tr><th><label for="fgr-as-msg">Hinweis bei Ablehnung</label></th><td><textarea id="fgr-as-msg" name="message" rows="2" class="large-text"<?php echo $lock( 'message' ); ?> placeholder="leer = Spam-Meldung des Formulars"><?php echo esc_textarea( $c['message'] ); ?></textarea>
                     <p class="description">Sollte einen anderen Kontaktweg nennen, z. B. „Ihre Nachricht konnte nicht gesendet werden. Bitte schreiben Sie uns an info@… oder rufen Sie an.“</p></td></tr>
                 <tr><th>Protokoll</th><td>
@@ -638,20 +654,26 @@ class FGR_AS_Admin {
         return $text . ' Rechtsgrundlage ist unser berechtigtes Interesse am Schutz vor missbräuchlicher Nutzung' . ( $c['log_passed'] && $c['store_full'] ? ' und an der Nachvollziehbarkeit eingegangener Anfragen' : '' ) . ' (Art. 6 Abs. 1 lit. f DSGVO).';
     }
 
-    /** Feldnamen aller CF7-Formulare der Seite (Hilfe für die Zuordnung) */
-    private static function form_fields(): array {
+    /** je CF7-Formular: welche Felder als Name und Nachricht gelten (mit den gespeicherten Einstellungen) */
+    private static function detected_fields(): array {
         if ( ! class_exists( 'WPCF7_ContactForm' ) ) {
             return [];
         }
-        $names = [];
+        $out = [];
         foreach ( WPCF7_ContactForm::find( [ 'posts_per_page' => 50 ] ) as $form ) {
-            foreach ( $form->scan_form_tags() as $tag ) {
-                if ( '' !== (string) $tag->name ) {
-                    $names[ $tag->name ] = true;
-                }
-            }
+            $tags = FGR_AS_Rules::form_tags( $form ) ?: [];
+            $f    = FGR_AS_Rules::fields( [], $tags );
+            $skip = [ 'submit', 'acceptance', 'quiz', 'honeypot', 'recaptcha', 'hidden' ];
+            $out[] = [
+                'title'    => $form->title() . ' (#' . $form->id() . ')',
+                'names'    => $f['names'],
+                'messages' => $f['messages'],
+                'other'    => array_values( array_filter( array_keys( $tags ), function ( $k ) use ( $f, $tags, $skip ) {
+                    return ! in_array( $k, $f['names'], true ) && ! in_array( $k, $f['messages'], true ) && ! in_array( $tags[ $k ], $skip, true );
+                } ) ),
+            ];
         }
-        return array_keys( $names );
+        return $out;
     }
 
     /** Text gegen die Regeln prüfen, ohne etwas zu senden */
@@ -668,8 +690,7 @@ class FGR_AS_Admin {
                 <?php submit_button( 'Prüfen', 'secondary', 'submit', false ); ?>
             </form>
             <?php if ( '' !== $text ) :
-                $field = FGR_AS_Config::lines( FGR_AS_Config::get( 'message_fields' ), true )[0] ?? 'your-message';
-                $rule  = FGR_AS_Rules::evaluate( [ $field => $text ], [], null, [ 'min_seconds' => 0, 'honeypot' => false ] );
+                $rule  = FGR_AS_Rules::evaluate( [ 'nachricht' => $text ], [], null, [ 'min_seconds' => 0, 'honeypot' => false, 'message_fields' => 'nachricht', 'message_exclude' => '' ], [ 'nachricht' => 'textarea' ] );
                 ?>
                 <p><?php echo '' === $rule ? '<strong class="fgr-as-ok">✓ würde durchgehen</strong>' : '<strong class="fgr-as-warn">✗ würde abgelehnt: ' . esc_html( FGR_AS_Log::RULES[ $rule ] ?? $rule ) . '</strong>'; ?>
                     <?php if ( 'blocklist' === $rule ) : ?>(Begriff: <code><?php echo esc_html( FGR_AS_Blocklist::match( $text, FGR_AS_Blocklist::terms() ) ); ?></code>)<?php endif; ?></p>

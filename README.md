@@ -14,7 +14,7 @@ Alle Regeln laufen im CF7-Filter `wpcf7_spam` (Priorität 9, vor den eigenen Pr�
 | `name_url` | Adresse im Namensfeld | an |
 | `html` | HTML-Tags (`<a href=…>`, `<img>`, `<script>`, `<div>`, `</p>` …, auch als `&lt;a`) oder BBCode-Links (`[url=…]`, `[link]`, `[img]`) in einem Feld – die Nachricht wird als Spam abgelehnt. „<3“ oder „a < b“ zählen nicht (Tag-Name direkt nach „<“, bis „>“ nur Attribute) | an |
 | `script` | kyrillische oder chinesische Zeichen in einem Feld | an |
-| `links` | mehr Links in der Nachricht als erlaubt (`https?://`, `www.`) | max. 1 |
+| `links` | mehr Links in der Nachricht als erlaubt (`https?://`, `www.`; 0 = gar keine) | max. 1 |
 | `too_short` | Nachricht kürzer als die Mindestlänge (eine leere Nachricht blockt nicht) | 10 Zeichen |
 | `blocklist` | Begriff aus Sperrliste (lokal + zentral − Ausnahmen), Teilstring ohne Regex, Groß-/Kleinschreibung egal | an |
 | `other` | nur im Protokoll: von CF7 selbst abgelehnt (z. B. Sperrliste über IP/Browser) | – |
@@ -24,6 +24,15 @@ Alle Regeln laufen im CF7-Filter `wpcf7_spam` (Priorität 9, vor den eigenen Pr�
 Im Formular-HTML steht kein Zeitstempel (das würde mit Seiten-Cache nicht funktionieren). `assets/js/fgr-antispam.js` holt beim Laden der Seite einen frisch signierten Zeitstempel (`GET /wp-json/fgr-antispam/v1/token`, `Cache-Control: no-store`; ist die REST-API für Besucher gesperrt, über `admin-ajax.php?action=fgr_antispam_token`) und trägt ihn in die versteckten Felder `fgr_as_t`/`fgr_as_s` ein. Signatur: HMAC-SHA256 mit einem zufälligen Geheimnis der Seite (Option `fgr_antispam_secret`). Nach einem erfolgreichen Versand ist der Zeitstempel verbraucht (Transient), das Skript holt einen neuen.
 
 Die Admin-Seite prüft beim Öffnen, ob der Zeitstempel abrufbar ist. Ist er es nicht (Sicherheits-Plugin sperrt beides), würde jede Anfrage abgelehnt → Zeitprüfung auf 0 stellen.
+
+## Name- und Nachrichtenfelder
+
+Drei Prüfungen gelten nur für bestimmte Felder: Mindestlänge und Links für die **Nachricht**, Internetadresse für den **Namen**. Aus der Nachricht stammt auch der Protokoll-Auszug. Ab v1.6.0 automatisch:
+
+- **Nachricht** = alle `[textarea]`-Felder des Formulars, **Name** = Textfelder mit „name“ im Feldnamen (`your-name`, `vorname`, `firmenname` …)
+- Einstellung leer = automatisch; sonst feste Liste (Komma). Zusätzlich je eine Liste **ausnehmen** (z. B. `kuendigungsgrund`, damit „Umzug“ nicht an der Mindestlänge scheitert)
+- Bis v1.5 gespeicherte Voreinstellungen `your-name` / `your-message` gelten als „automatisch“
+- Die Einstellungsseite zeigt je Formular, welche Felder als Name und Nachricht gelten
 
 ## Sperrliste
 
@@ -66,7 +75,7 @@ Ohne Haken wird nichts gespeichert. Beim Abschalten bleiben vorhandene Daten bis
 
 Sichtbar nur für Administratoren mit einer `@fgr.design`-Adresse (Filter `fgr_antispam_can_manage`). Andere Administratoren sehen nur einen Hinweis, ihre POSTs werden ignoriert. Das ist ein Sichtschutz, keine Sicherheitsgrenze: Ein Administrator kann ohnehin Benutzer anlegen und Plugins bearbeiten.
 
-Jede Einstellung lässt sich in der `wp-config.php` festlegen, z. B. `define( 'FGR_ANTISPAM_MAX_LINKS', 2 );` (Schlüssel in Großbuchstaben mit Präfix `FGR_ANTISPAM_`: `ENABLED`, `CENTRAL`, `CENTRAL_URL`, `EXCEPTIONS`, `MAX_LINKS`, `BLOCK_SCRIPTS`, `BLOCK_HTML`, `MIN_LENGTH`, `MIN_SECONDS`, `HONEYPOT`, `NAME_FIELDS`, `MESSAGE_FIELDS`, `MESSAGE`, `REPORTING`, `LOG_PASSED`, `RETENTION`, `RETENTION_PASSED`, `STORE_FULL`). Das Feld ist dann im Backend gesperrt.
+Jede Einstellung lässt sich in der `wp-config.php` festlegen, z. B. `define( 'FGR_ANTISPAM_MAX_LINKS', 2 );` (Schlüssel in Großbuchstaben mit Präfix `FGR_ANTISPAM_`: `ENABLED`, `CENTRAL`, `CENTRAL_URL`, `EXCEPTIONS`, `MAX_LINKS`, `BLOCK_SCRIPTS`, `BLOCK_HTML`, `MIN_LENGTH`, `MIN_SECONDS`, `HONEYPOT`, `NAME_FIELDS`, `NAME_EXCLUDE`, `MESSAGE_FIELDS`, `MESSAGE_EXCLUDE`, `MESSAGE`, `REPORTING`, `LOG_PASSED`, `RETENTION`, `RETENTION_PASSED`, `STORE_FULL`). Das Feld ist dann im Backend gesperrt.
 
 ## WP-CLI
 

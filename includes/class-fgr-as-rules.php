@@ -103,7 +103,7 @@ class FGR_AS_Rules {
             return $spam;
         }
         try {
-            $rule = self::evaluate( (array) $submission->get_posted_data(), $_POST ); // phpcs:ignore WordPress.Security.NonceVerification
+            $rule = self::evaluate( (array) $submission->get_posted_data(), $_POST, null, [], self::form_tags( $submission->get_contact_form() ) ); // phpcs:ignore WordPress.Security.NonceVerification
             if ( '' !== $rule ) {
                 self::$hit = $rule;
                 if ( method_exists( $submission, 'add_spam_log' ) ) {
@@ -121,7 +121,7 @@ class FGR_AS_Rules {
      * Regeln in fester Reihenfolge; gibt die Kennung der ersten zutreffenden Regel zurück, sonst ''.
      * $data = Felder des Formulars (CF7), $raw = rohe POST-Daten (für die eigenen Felder).
      */
-    public static function evaluate( array $data, array $raw, ?int $now = null, array $override = [] ): string {
+    public static function evaluate( array $data, array $raw, ?int $now = null, array $override = [], ?array $tags = null ): string {
         $c   = array_merge( FGR_AS_Config::all(), $override );
         $now = $now ?? time();
 
@@ -145,8 +145,9 @@ class FGR_AS_Rules {
             }
         }
 
-        $names    = self::values( $data, FGR_AS_Config::lines( $c['name_fields'], true ) );
-        $messages = self::values( $data, FGR_AS_Config::lines( $c['message_fields'], true ) );
+        $fields   = self::fields( array_keys( $data ), $tags, $c );
+        $names    = self::values( $data, $fields['names'] );
+        $messages = self::values( $data, $fields['messages'] );
         $all      = self::values( $data );
 
         // HTML oder BBCode in einem Feld – auch in den rohen POST-Daten, falls CF7 etwas herausfiltert
@@ -226,6 +227,46 @@ class FGR_AS_Rules {
         return 'fgr_as_used_' . substr( $sig, 0, 32 );
     }
 
+    /** Feldtypen eines CF7-Formulars: [ Feldname => Typ ] (text, textarea, email …) */
+    public static function form_tags( $form ): ?array {
+        if ( ! $form || ! method_exists( $form, 'scan_form_tags' ) ) {
+            return null;
+        }
+        $tags = [];
+        foreach ( $form->scan_form_tags() as $tag ) {
+            if ( '' !== (string) $tag->name ) {
+                $tags[ (string) $tag->name ] = (string) $tag->basetype;
+            }
+        }
+        return $tags;
+    }
+
+    /**
+     * Welche Felder als Name und welche als Nachricht gelten.
+     * Automatisch (Einstellung leer): Name = Textfelder mit „name“ im Feldnamen, Nachricht = alle [textarea]-Felder.
+     * Ohne Formular (Test im Backend, WP-CLI) wird nach dem Feldnamen geraten. Ausnahmen werden immer abgezogen.
+     *
+     * @param string[]   $keys Feldnamen der Einsendung
+     * @param array|null $tags Feldtypen des Formulars (form_tags)
+     * @return array{names:string[],messages:string[]}
+     */
+    public static function fields( array $keys, ?array $tags, ?array $c = null ): array {
+        $c    = $c ?? FGR_AS_Config::all();
+        $keys = null !== $tags ? array_keys( $tags ) : array_map( 'strval', $keys );
+        $pick = function ( string $list, string $exclude, callable $auto ) use ( $keys ) {
+            $set = '' !== $list ? FGR_AS_Config::lines( $list, true ) : array_values( array_filter( $keys, $auto ) );
+            return array_values( array_diff( $set, FGR_AS_Config::lines( $exclude, true ) ) );
+        };
+        return [
+            'names'    => $pick( $c['name_fields'], $c['name_exclude'], function ( $k ) use ( $tags ) {
+                return ( null === $tags || in_array( $tags[ $k ] ?? '', [ 'text' ], true ) ) && false !== stripos( $k, 'name' );
+            } ),
+            'messages' => $pick( $c['message_fields'], $c['message_exclude'], function ( $k ) use ( $tags ) {
+                return null !== $tags ? 'textarea' === ( $tags[ $k ] ?? '' ) : (bool) preg_match( '/message|nachricht|anfrage|text|comment|kommentar/i', $k );
+            } ),
+        ];
+    }
+
     /** Textwerte der Felder (alle oder nur die genannten), ohne CF7-interne und eigene Felder */
     private static function values( array $data, ?array $only = null ): array {
         $out = [];
@@ -279,16 +320,15 @@ class FGR_AS_Rules {
      * Spam erkennt.
      */
     private static function log_text( array $data, $form, bool $passed ): string {
-        $c   = FGR_AS_Config::all();
-        $msg = self::values( $data, FGR_AS_Config::lines( $c['message_fields'], true ) );
-        if ( ! $msg && $form ) {
+        $tags   = self::form_tags( $form );
+        $fields = self::fields( array_keys( $data ), $tags );
+        $msg    = self::values( $data, $fields['messages'] );
+        if ( ! $msg && ! $passed && $tags ) {
+            // blockiert ohne Nachrichtenfeld: übrige Textfelder außer Name, damit man den Spam erkennt
             $areas = [];
-            $skip  = FGR_AS_Config::lines( $c['name_fields'], true );
-            foreach ( $form->scan_form_tags() as $tag ) {
-                if ( 'textarea' === $tag->basetype ) {
-                    $areas[] = $tag->name;
-                } elseif ( ! $passed && in_array( $tag->basetype, [ 'text', 'url' ], true ) && ! in_array( $tag->name, $skip, true ) ) {
-                    $areas[] = $tag->name;
+            foreach ( $tags as $name => $type ) {
+                if ( in_array( $type, [ 'text', 'url', 'textarea' ], true ) && ! in_array( $name, $fields['names'], true ) ) {
+                    $areas[] = $name;
                 }
             }
             $msg = self::values( $data, $areas );
