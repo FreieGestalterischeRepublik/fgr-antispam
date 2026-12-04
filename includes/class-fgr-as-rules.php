@@ -3,6 +3,7 @@ defined( 'ABSPATH' ) || exit;
 
 /**
  * Prüfregeln für Contact Form 7 im Filter wpcf7_spam (Priorität 9, also vor den eigenen Prüfungen von CF7).
+ * Kommentare nutzen dieselben Regeln über FGR_AS_Comments.
  * Ist $spam schon true, wird nichts mehr geprüft. Ein Fehler in einer Regel lässt die Einsendung durch.
  *
  * Zeitprüfung mit Seiten-Cache: Das Formular-HTML enthält keinen Zeitstempel. Ein kleines Skript holt beim
@@ -31,6 +32,16 @@ class FGR_AS_Rules {
         add_filter( 'wpcf7_form_elements', [ __CLASS__, 'honeypot_field' ] );
         add_action( 'wpcf7_mail_sent', [ __CLASS__, 'use_token' ] );
         add_action( 'wpcf7_enqueue_scripts', [ __CLASS__, 'enqueue' ] );
+        self::init_token();
+    }
+
+    /** Zeitstempel-Endpunkte – gemeinsam für Formulare und Kommentare, nur einmal registrieren */
+    public static function init_token(): void {
+        static $done = false;
+        if ( $done ) {
+            return;
+        }
+        $done = true;
         add_action( 'rest_api_init', [ __CLASS__, 'rest' ] );
         // Ersatzweg, falls ein Sicherheits-Plugin die REST-API für Besucher sperrt
         add_action( 'wp_ajax_nopriv_fgr_antispam_token', [ __CLASS__, 'ajax_token' ] );
@@ -66,6 +77,11 @@ class FGR_AS_Rules {
     }
 
     public static function enqueue(): void {
+        static $done = false;
+        if ( $done ) {
+            return;
+        }
+        $done = true;
         wp_register_style( 'fgr-antispam', false, [], FGR_AS_VERSION );
         wp_enqueue_style( 'fgr-antispam' );
         wp_add_inline_style( 'fgr-antispam', '.wpcf7 .fgr-as-hp{position:absolute!important;left:-9999px!important;top:auto!important;width:1px!important;height:1px!important;overflow:hidden!important}' );

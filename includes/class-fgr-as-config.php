@@ -32,6 +32,13 @@ class FGR_AS_Config {
         'retention'      => 14,            // Tage, 1–30: blockierte Einträge; danach auch IP-Hash der durchgelassenen weg
         'retention_passed' => 365,         // Tage, 1–730: durchgelassene Einträge
         'store_full'     => false,         // durchgelassene Einsendungen vollständig speichern (alle Felder, statt Flamingo)
+        // Kommentare (ab v1.7.0)
+        'comments'           => false,     // Blog-Kommentare prüfen
+        'comment_reviews'    => false,     // auch WooCommerce-Produktbewertungen
+        'comment_max_links'  => 2,         // Links im Kommentartext (das Website-Feld zählt nicht)
+        'comment_min_length' => 0,         // 0 = aus („Danke!“ ist ein echter Kommentar)
+        'comment_action'     => 'spam',    // Inhalts-Treffer: 'spam' = Spam-Ordner, 'reject' = abweisen
+        'block_pings'        => true,      // Pingbacks und Trackbacks ablehnen (nur mit „comments“)
     ];
 
     private static $cache = null;
@@ -87,6 +94,9 @@ class FGR_AS_Config {
             return $value;
         }
         $value = trim( (string) $value );
+        if ( 'comment_action' === $key ) {
+            return 'reject' === $value ? 'reject' : 'spam';
+        }
         // bis v1.5 gespeicherte alte Voreinstellungen bedeuten jetzt „automatisch“
         if ( ( 'name_fields' === $key && 'your-name' === $value ) || ( 'message_fields' === $key && 'your-message' === $value ) ) {
             return '';

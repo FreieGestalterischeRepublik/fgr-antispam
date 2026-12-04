@@ -33,7 +33,8 @@ class FGR_AS_Log {
         'links'     => 'zu viele Links',
         'too_short' => 'Nachricht zu kurz',
         'blocklist' => 'Begriff aus der Sperrliste',
-        'other'     => 'von Contact Form 7 selbst abgelehnt (z. B. Sperrliste über IP/Browser, Akismet)',
+        'pings'     => 'Pingback/Trackback',
+        'other'     => 'von Contact Form 7 oder WordPress selbst abgelehnt (z. B. Sperrliste über IP/Browser, Akismet)',
         'passed'    => 'durchgelassen',
     ];
 
@@ -414,6 +415,12 @@ class FGR_AS_Log {
     }
 
     public static function form_title( int $id ): string {
+        if ( FGR_AS_Comments::LOG_COMMENTS === $id ) {
+            return 'Kommentare';
+        }
+        if ( FGR_AS_Comments::LOG_REVIEWS === $id ) {
+            return 'Produktbewertungen';
+        }
         $title = $id ? get_the_title( $id ) : '';
         return $title ? $title . ' (#' . $id . ')' : ( $id ? '#' . $id : '–' );
     }

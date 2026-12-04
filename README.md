@@ -1,6 +1,6 @@
 # FGR Antispam
 
-Ein Plugin der Freien Gestalterischen Republik. Schützt Contact-Form-7-Formulare vor Spam – komplett auf dem Server der Seite, ohne externe Dienste (kein Akismet, reCAPTCHA, Turnstile, keine DNSBL- oder Geo-IP-Abfragen).
+Ein Plugin der Freien Gestalterischen Republik. Schützt Contact-Form-7-Formulare und auf Wunsch Blog-Kommentare vor Spam – komplett auf dem Server der Seite, ohne externe Dienste (kein Akismet, reCAPTCHA, Turnstile, keine DNSBL- oder Geo-IP-Abfragen).
 
 ## Prüfungen
 
@@ -52,6 +52,22 @@ Drei Prüfungen gelten nur für bestimmte Felder: Mindestlänge und Links für d
 
 Die Deinstallation auf der Zentrale löscht `{prefix}fgr_spamhub` nicht.
 
+## Kommentare (ab v1.7.0, Standard aus)
+
+Einstellung „Blog-Kommentare prüfen“ (`comments`). Gleiche Bausteine wie bei CF7, eigene Grenzen:
+
+- Versteckte Felder (Zeitstempel, Honeypot) über die Aktion `comment_form` – funktioniert mit klassischen und Block-Themes und mit dem WooCommerce-Bewertungsformular. Prüfung im Filter `pre_comment_approved` (Priorität 20). Hat WordPress (Sperrliste, IP) oder ein anderes Plugin den Kommentar schon als Spam/Papierkorb eingestuft, bleibt es dabei, im Protokoll als `other`.
+- **Bot-Merkmale** (`honeypot`, `no_token`, `too_fast`, `pings`) → Kommentar wird abgewiesen (403, „Hinweis bei Ablehnung“ oder Standardtext, mit Zurück-Link).
+- **Inhalts-Merkmale** (`links`, `html`, `script`, `blocklist`, `name_url`, `too_short`) → Spam-Ordner (Standard, Fehlalarme unter Kommentare → Spam wiederherstellen) oder abweisen (`comment_action` = `reject`).
+- Links: höchstens `comment_max_links` (Standard 2) im Kommentartext, das Feld „Website“ zählt nicht. Mindestlänge `comment_min_length` (Standard 0 = aus).
+- HTML zählt nur mit `<a>`, `<img>`, `<script>`, `<iframe>` usw. oder BBCode-Links, `<b>`/`<em>`/`<code>` sind erlaubt (Schalter `block_html` gilt für beides).
+- Name = Feld „Name“ (Adresse im Namen = `name_url`), Zeichensätze und Sperrliste über Name, E-Mail, Website und Text.
+- Eingeloggte Benutzer werden nicht geprüft. WooCommerce-Bewertungen (Typ `review`) nur mit `comment_reviews`.
+- `block_pings` (Standard an, wirkt nur mit `comments`): Pingbacks/Trackbacks ablehnen, `pingback.ping` aus XML-RPC und `X-Pingback`-Header entfernen.
+- Der Zeitstempel wird nach einem angenommenen Kommentar verbraucht (Aktion `comment_post`), bei Spam nicht.
+- Protokoll wie bei CF7, „Formular“ = Kennung `999999001` (Kommentare) bzw. `999999002` (Produktbewertungen), angezeigt als „Kommentare“/„Produktbewertungen“. Keine vollständige Speicherung, die Kommentare liegen ohnehin in WordPress.
+- **Selbsttest** im Status: lädt den neuesten Beitrag mit offenen Kommentaren und prüft, ob die versteckten Felder im Formular stehen. Gibt ein Theme oder Plugin (z. B. wpDiscuz) das Formular nicht über `comment_form()` aus, fehlen sie und jeder Kommentar würde mit `no_token` abgewiesen → Zeitprüfung auf 0 oder Kommentarprüfung aus.
+
 ## Protokoll (optional, Standard aus)
 
 - **Blockierte Einsendungen** protokollieren, aufbewahren 1–30 Tage (Standard 14, Einstellung `retention`).
@@ -75,7 +91,7 @@ Ohne Haken wird nichts gespeichert. Beim Abschalten bleiben vorhandene Daten bis
 
 Sichtbar nur für Administratoren mit einer `@fgr.design`-Adresse (Filter `fgr_antispam_can_manage`). Andere Administratoren sehen nur einen Hinweis, ihre POSTs werden ignoriert. Das ist ein Sichtschutz, keine Sicherheitsgrenze: Ein Administrator kann ohnehin Benutzer anlegen und Plugins bearbeiten.
 
-Jede Einstellung lässt sich in der `wp-config.php` festlegen, z. B. `define( 'FGR_ANTISPAM_MAX_LINKS', 2 );` (Schlüssel in Großbuchstaben mit Präfix `FGR_ANTISPAM_`: `ENABLED`, `CENTRAL`, `CENTRAL_URL`, `EXCEPTIONS`, `MAX_LINKS`, `BLOCK_SCRIPTS`, `BLOCK_HTML`, `MIN_LENGTH`, `MIN_SECONDS`, `HONEYPOT`, `NAME_FIELDS`, `NAME_EXCLUDE`, `MESSAGE_FIELDS`, `MESSAGE_EXCLUDE`, `MESSAGE`, `REPORTING`, `LOG_PASSED`, `RETENTION`, `RETENTION_PASSED`, `STORE_FULL`). Das Feld ist dann im Backend gesperrt.
+Jede Einstellung lässt sich in der `wp-config.php` festlegen, z. B. `define( 'FGR_ANTISPAM_MAX_LINKS', 2 );` (Schlüssel in Großbuchstaben mit Präfix `FGR_ANTISPAM_`: `ENABLED`, `CENTRAL`, `CENTRAL_URL`, `EXCEPTIONS`, `MAX_LINKS`, `BLOCK_SCRIPTS`, `BLOCK_HTML`, `MIN_LENGTH`, `MIN_SECONDS`, `HONEYPOT`, `NAME_FIELDS`, `NAME_EXCLUDE`, `MESSAGE_FIELDS`, `MESSAGE_EXCLUDE`, `MESSAGE`, `REPORTING`, `LOG_PASSED`, `RETENTION`, `RETENTION_PASSED`, `STORE_FULL`, `COMMENTS`, `COMMENT_REVIEWS`, `COMMENT_MAX_LINKS`, `COMMENT_MIN_LENGTH`, `COMMENT_ACTION`, `BLOCK_PINGS`). Das Feld ist dann im Backend gesperrt.
 
 ## WP-CLI
 
@@ -98,6 +114,7 @@ fgr-antispam/
 │   ├── class-fgr-as-config.php      # Einstellungen, Konstanten, Geheimnis, Zugriff
 │   ├── class-fgr-as-blocklist.php   # zentrale Liste, Zusammenführung, Abgleich
 │   ├── class-fgr-as-rules.php       # Prüfregeln, Zeitstempel, Honeypot
+│   ├── class-fgr-as-comments.php    # Prüfung von Kommentaren (ab v1.7.0)
 │   ├── class-fgr-as-log.php         # Protokoll, Zähler, Aufräumen
 │   ├── class-fgr-as-admin.php       # Backend
 │   ├── class-fgr-as-hub.php         # Zentrale (nur fgr.design): Einfügen, Freigabe, Export
@@ -113,4 +130,4 @@ Optionen: `fgr_antispam` (Einstellungen), `fgr_antispam_secret`, `fgr_antispam_c
 
 Die Prüfung läuft vollständig auf dem Server der Seite. Rechtsgrundlage: berechtigtes Interesse (Art. 6 Abs. 1 lit. f DSGVO). Ein Textbaustein für die Datenschutzerklärung steht im Backend. Keine Rechtsberatung – die endgültige Bewertung liegt beim Datenschutzbeauftragten.
 
-**Mindestanforderungen:** PHP 7.4+, WordPress 6.0+, Contact Form 7 (getestet mit 6.2.6). Ohne CF7 ruht die Formularprüfung, die zentrale Liste gilt dann nur für Kommentare.
+**Mindestanforderungen:** PHP 7.4+, WordPress 6.0+, Contact Form 7 (getestet mit 6.2.6). Ohne CF7 ruht die Formularprüfung; Kommentare werden mit der Einstellung `comments` trotzdem geprüft, sonst gilt für sie nur die zentrale Liste über die WordPress-Sperrliste.

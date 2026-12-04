@@ -538,7 +538,7 @@ class FGR_AS_Admin {
         };
         $logging = array_filter( [ $c['reporting'] ? 'blockierte' : '', $c['log_passed'] ? 'durchgelassene' : '' ] );
         ?>
-        <p>Schützt die Contact-Form-7-Formulare dieser Seite vor Spam, komplett auf diesem Server, ohne externe Dienste. Diese Seite sehen nur Administratoren mit einer @fgr.design-Adresse.</p>
+        <p>Schützt die Contact-Form-7-Formulare und auf Wunsch die Kommentare dieser Seite vor Spam, komplett auf diesem Server, ohne externe Dienste. Diese Seite sehen nur Administratoren mit einer @fgr.design-Adresse.</p>
 
         <div class="fgr-as-box">
             <h2>Status</h2>
@@ -547,6 +547,15 @@ class FGR_AS_Admin {
                 · Protokoll <?php echo $logging ? '<span class="fgr-as-ok">an</span> (' . esc_html( implode( ' + ', $logging ) ) . ( $c['store_full'] && $c['log_passed'] ? ', vollständig' : '' ) . ')' : '<span class="fgr-as-muted">aus</span>'; ?></p>
             <p>Zentrale Liste: <?php if ( ! $c['central'] ) : ?><span class="fgr-as-muted">ausgeschaltet</span><?php else : ?><strong><?php echo count( $central['terms'] ); ?> Begriffe</strong>, zuletzt geladen <?php echo esc_html( self::fmt( (int) $central['fetched'] ) ); ?><?php endif; ?>
                 <?php if ( $c['central'] && '' !== $central['error'] ) : ?><br><span class="fgr-as-warn">Letzter Abruf (<?php echo esc_html( self::fmt( (int) $central['checked'] ) ); ?>) fehlgeschlagen: <?php echo esc_html( rtrim( $central['error'], '.' ) ); ?>. Es gilt die zuletzt geladene Liste.</span><?php endif; ?></p>
+            <p>Kommentare: <?php
+                if ( ! $c['comments'] ) {
+                    echo '<span class="fgr-as-muted">nicht geprüft</span>' . ( '1' === (string) get_option( 'default_comment_status' ) || 'open' === get_option( 'default_comment_status' ) ? ' <span class="description">(Kommentare sind auf dieser Seite für neue Beiträge offen – Prüfung unten einschalten?)</span>' : '' );
+                } else {
+                    echo '<span class="fgr-as-ok">werden geprüft</span>' . ( $c['comment_reviews'] ? ' (mit Produktbewertungen)' : '' ) . ' · Treffer im Inhalt: ' . ( 'reject' === $c['comment_action'] ? 'abweisen' : 'Spam-Ordner' );
+                    $sample = FGR_AS_Comments::sample_post();
+                    echo '<br>Kommentarformular: ' . ( $sample ? '<span id="fgr-as-cselftest" class="fgr-as-muted" data-url="' . esc_url( get_permalink( $sample ) ) . '">wird geprüft …</span>' : '<span class="fgr-as-muted">kein veröffentlichter Beitrag mit offenen Kommentaren zum Prüfen</span>' );
+                }
+            ?></p>
             <p>Zeitstempel für die Zeitprüfung: <span id="fgr-as-selftest" class="fgr-as-muted">wird geprüft …</span></p>
             <form method="post" style="display:inline">
                 <?php wp_nonce_field( 'fgr_antispam', 'fgr_as_nonce' ); ?>
@@ -609,6 +618,19 @@ class FGR_AS_Admin {
                     <p style="margin-left:24px"><label><input type="checkbox" name="store_full" value="1" <?php checked( $c['store_full'] ); echo $lock( 'store_full' ); ?>> <strong>vollständige Anfragen speichern</strong> (alle Formularfelder – ersetzt Flamingo)</label></p>
                     <p class="description">Blockierte Einträge: Zeit, Formular, Grund, IP nur als Hash, Messwerte und höchstens 200 Zeichen Text ohne E-Mail-Adressen und Telefonnummern. Durchgelassene Einträge: dasselbe, ohne Namen oder andere Felder – mit „vollständige Anfragen speichern“ zusätzlich alle Felder wie in der Anfrage (Name, E-Mail, Telefon, Nachricht …), ansehbar im Protokoll und im CSV-Export. Bei durchgelassenen Einträgen wird der IP-Hash nach der Frist der blockierten (<?php echo (int) $c['retention']; ?> Tage) entfernt. Ohne Haken wird nichts gespeichert. Die Zahlen im Überblick zählen dauerhaft (ohne Personenbezug).</p>
                     <p class="description"><strong>Durchgelassene Einsendungen sind echte Anfragen</strong>, vollständig gespeichert mit allen Kontaktdaten: vor dem Einschalten mit dem Datenschutzbeauftragten abstimmen und die Datenschutzerklärung anpassen (Textbaustein unten). Ältere Einträge werden täglich automatisch gelöscht.</p></td></tr>
+                <tr><th>Kommentare</th><td>
+                    <p style="margin-top:0"><label><input type="checkbox" name="comments" value="1" <?php checked( $c['comments'] ); echo $lock( 'comments' ); ?>> <strong>Blog-Kommentare prüfen</strong></label>
+                        &nbsp; <label><input type="checkbox" name="comment_reviews" value="1" <?php checked( $c['comment_reviews'] ); echo $lock( 'comment_reviews' ); ?>> auch WooCommerce-Produktbewertungen</label></p>
+                    <p>höchstens <input type="number" name="comment_max_links" min="0" value="<?php echo (int) $c['comment_max_links']; ?>" class="small-text"<?php echo $lock( 'comment_max_links' ); ?>> Link(s) im Kommentar <span class="description">(das Feld „Website“ zählt nicht)</span>
+                        &nbsp; Mindestlänge <input type="number" name="comment_min_length" min="0" value="<?php echo (int) $c['comment_min_length']; ?>" class="small-text"<?php echo $lock( 'comment_min_length' ); ?>> Zeichen <span class="description">(0 = aus)</span></p>
+                    <p>Treffer im Inhalt (Links, HTML, Zeichensatz, Sperrliste, Adresse im Namen):
+                        <select name="comment_action"<?php echo $lock( 'comment_action' ); ?>>
+                            <option value="spam" <?php selected( $c['comment_action'], 'spam' ); ?>>in den Spam-Ordner legen</option>
+                            <option value="reject" <?php selected( $c['comment_action'], 'reject' ); ?>>abweisen</option>
+                        </select></p>
+                    <p><label><input type="checkbox" name="block_pings" value="1" <?php checked( $c['block_pings'] ); echo $lock( 'block_pings' ); ?>> Pingbacks und Trackbacks ablehnen</label></p>
+                    <p class="description">Es gelten Zeitprüfung, Honeypot, Zeichensätze, Sperrliste und „Hinweis bei Ablehnung“ von oben. HTML zählt bei Kommentaren nur mit Links, Bildern oder Skripten (<code>&lt;b&gt;</code> oder <code>&lt;em&gt;</code> sind erlaubt). Bot-Merkmale (Honeypot, kein Zeitstempel, zu schnell) werden immer abgewiesen. Im <strong>Spam-Ordner</strong> (Kommentare → Spam) lassen sich Fehlalarme wiederherstellen. Eingeloggte Benutzer werden nicht geprüft.<br>
+                        Nach dem Einschalten den Status oben prüfen: Gibt das Theme das Kommentarformular nicht über <code>comment_form()</code> aus (z. B. wpDiscuz), fehlen die versteckten Felder und jeder Kommentar würde abgewiesen – dann Zeitprüfung auf 0 stellen oder die Prüfung hier aus lassen.</p></td></tr>
             </table>
             <?php submit_button( 'Einstellungen speichern' ); ?>
         </form>
@@ -636,13 +658,35 @@ class FGR_AS_Admin {
                         .then( function () { out.textContent = '✓ abrufbar über admin-ajax.php (REST-API für Besucher gesperrt: ' + e.message + ')'; out.className = 'fgr-as-ok'; } );
                 } )
                 .catch( function ( e ) { out.textContent = '✗ nicht abrufbar (' + e.message + ') – mit aktiver Zeitprüfung würde jede Anfrage abgelehnt. Zeitprüfung auf 0 stellen oder Sperre prüfen.'; out.className = 'fgr-as-warn'; } );
+
+            // Kommentarformular: stehen die versteckten Felder im HTML eines Beitrags?
+            var cout = document.getElementById( 'fgr-as-cselftest' );
+            if ( cout ) {
+                var need = <?php echo wp_json_encode( array_values( array_filter( [ $c['min_seconds'] > 0 ? FGR_AS_Rules::F_TIME : '', $c['honeypot'] ? FGR_AS_Rules::F_HONEY : '' ] ) ) ); ?>;
+                fetch( cout.getAttribute( 'data-url' ), { credentials: 'same-origin', cache: 'no-store' } )
+                    .then( function ( r ) { if ( ! r.ok ) { throw new Error( 'HTTP ' + r.status ); } return r.text(); } )
+                    .then( function ( html ) {
+                        if ( ! /<form[^>]+(id="commentform"|class="[^"]*comment-form)/i.test( html ) ) {
+                            cout.textContent = '? kein Standard-Kommentarformular gefunden (anderes Kommentar-Plugin?) – mit Zeitprüfung würden Kommentare abgewiesen';
+                            cout.className = 'fgr-as-warn';
+                            return;
+                        }
+                        var missing = need.filter( function ( n ) { return html.indexOf( 'name="' + n + '"' ) < 0; } );
+                        cout.textContent = missing.length ? '✗ versteckte Felder fehlen (' + missing.join( ', ' ) + ') – Kommentare würden abgewiesen. Zeitprüfung auf 0 stellen oder Kommentarprüfung ausschalten.' : '✓ versteckte Felder vorhanden';
+                        cout.className = missing.length ? 'fgr-as-warn' : 'fgr-as-ok';
+                    } )
+                    .catch( function ( e ) { cout.textContent = 'konnte nicht geprüft werden (' + e.message + ')'; } );
+            }
         } )();
         </script>
         <?php
     }
 
     private static function privacy_text( array $c ): string {
-        $text = "Schutz vor Spam in Kontaktformularen\nZum Schutz vor missbräuchlicher Nutzung unserer Kontaktformulare (Spam) prüfen wir eingehende Nachrichten automatisiert auf typische Spam-Merkmale, z. B. Links, HTML, bestimmte Begriffe, die Ausfüllzeit und ein für Menschen unsichtbares Prüffeld. Die Prüfung findet ausschließlich auf unserem eigenen Server statt; es werden keine Daten an Dritte übermittelt.";
+        $text = "Schutz vor Spam in Kontaktformularen" . ( $c['comments'] ? ' und Kommentaren' : '' ) . "\nZum Schutz vor missbräuchlicher Nutzung unserer Kontaktformulare (Spam) prüfen wir eingehende Nachrichten automatisiert auf typische Spam-Merkmale, z. B. Links, HTML, bestimmte Begriffe, die Ausfüllzeit und ein für Menschen unsichtbares Prüffeld. Die Prüfung findet ausschließlich auf unserem eigenen Server statt; es werden keine Daten an Dritte übermittelt.";
+        if ( $c['comments'] ) {
+            $text .= ' Dasselbe gilt für Kommentare; als Spam erkannte Kommentare werden abgewiesen oder als Spam markiert und nicht veröffentlicht.';
+        }
         if ( $c['reporting'] ) {
             $text .= ' Als Spam abgewiesene Einsendungen protokollieren wir zur Kontrolle der Prüfregeln für ' . (int) $c['retention'] . ' Tage in gekürzter Form (Zeitpunkt, Formular, Prüfergebnis, technische Merkmale wie die Ausfüllzeit, IP-Adresse nur als nicht rückrechenbarer Hash und ein Auszug des Textes von höchstens 200 Zeichen ohne E-Mail-Adressen und Telefonnummern) und löschen sie danach automatisch.';
         }
