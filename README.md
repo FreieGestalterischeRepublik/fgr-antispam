@@ -19,6 +19,10 @@ Alle Regeln laufen im CF7-Filter `wpcf7_spam` (Priorität 9, vor den eigenen Pr�
 | `blocklist` | Begriff aus Sperrliste (lokal + zentral − Ausnahmen), Teilstring ohne Regex, Groß-/Kleinschreibung egal | an |
 | `other` | nur im Protokoll: von CF7 selbst abgelehnt (z. B. Sperrliste über IP/Browser) | – |
 
+### CF7-Warnung „Unsichere E-Mail-Konfiguration“ (ab v1.7.1)
+
+CF7 meldet bei Formularen, die eine Mail an die vom Besucher eingegebene Adresse schicken (z. B. Bestätigung in Mail 2), „Unsichere E-Mail-Konfiguration wird ohne ausreichenden Schutz verwendet“, solange weder reCAPTCHA noch Turnstile aktiv ist. Ist der Formularschutz dieses Plugins eingeschaltet, wird genau diese Meldung über `wpcf7_config_validator_available_error_codes` ausgeblendet, alle anderen Prüfungen von CF7 bleiben. Schon gespeicherte Warnungen verschwinden, sobald das Formular gespeichert oder neu geprüft wird.
+
 ### Zeitprüfung mit Seiten-Cache
 
 Im Formular-HTML steht kein Zeitstempel (das würde mit Seiten-Cache nicht funktionieren). `assets/js/fgr-antispam.js` holt beim Laden der Seite einen frisch signierten Zeitstempel (`GET /wp-json/fgr-antispam/v1/token`, `Cache-Control: no-store`; ist die REST-API für Besucher gesperrt, über `admin-ajax.php?action=fgr_antispam_token`) und trägt ihn in die versteckten Felder `fgr_as_t`/`fgr_as_s` ein. Signatur: HMAC-SHA256 mit einem zufälligen Geheimnis der Seite (Option `fgr_antispam_secret`). Nach einem erfolgreichen Versand ist der Zeitstempel verbraucht (Transient), das Skript holt einen neuen.

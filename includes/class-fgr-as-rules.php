@@ -32,7 +32,37 @@ class FGR_AS_Rules {
         add_filter( 'wpcf7_form_elements', [ __CLASS__, 'honeypot_field' ] );
         add_action( 'wpcf7_mail_sent', [ __CLASS__, 'use_token' ] );
         add_action( 'wpcf7_enqueue_scripts', [ __CLASS__, 'enqueue' ] );
+        add_filter( 'wpcf7_config_validator_available_error_codes', [ __CLASS__, 'config_codes' ] );
+        add_action( 'admin_init', [ __CLASS__, 'revalidate_forms' ] );
         self::init_token();
+    }
+
+    /**
+     * CF7 meldet „Unsichere E-Mail-Konfiguration ohne ausreichenden Schutz“, sobald eine Mail an eine vom
+     * Besucher eingegebene Adresse geht (z. B. Bestätigung in Mail 2) und weder reCAPTCHA noch Turnstile
+     * aktiv ist. Den Schutz übernimmt hier dieses Plugin, das CF7 nicht kennt: Meldung ausblenden,
+     * solange der Formularschutz eingeschaltet ist (init() läuft sonst nicht).
+     */
+    public static function config_codes( $codes ) {
+        return array_values( array_diff( (array) $codes, [ 'unsafe_email_without_protection' ] ) );
+    }
+
+    /** gespeicherte CF7-Warnungen einmalig neu prüfen (sonst bleiben sie stehen, bis das Formular gespeichert wird) */
+    public static function revalidate_forms(): void {
+        if ( get_option( 'fgr_antispam_cf7_checked' ) === FGR_AS_VERSION
+            || ! class_exists( 'WPCF7_ContactForm' ) || ! class_exists( 'WPCF7_ConfigValidator' ) ) {
+            return;
+        }
+        update_option( 'fgr_antispam_cf7_checked', FGR_AS_VERSION, false );
+        try {
+            foreach ( WPCF7_ContactForm::find() as $form ) {
+                $validator = new WPCF7_ConfigValidator( $form );
+                $validator->validate();
+                $validator->save();
+            }
+        } catch ( \Throwable $e ) {
+            // nur Anzeige im Backend, nicht kritisch
+        }
     }
 
     /** Zeitstempel-Endpunkte – gemeinsam für Formulare und Kommentare, nur einmal registrieren */
