@@ -106,6 +106,21 @@ class FGR_AS_Rules {
         return $html . '<p class="fgr-as-hp" aria-hidden="true"><label>Dieses Feld bitte leer lassen <input type="text" name="' . self::F_HONEY . '" value="" size="20" tabindex="-1" autocomplete="off" /></label></p>';
     }
 
+    /**
+     * Versteckte Felder (Zeitstempel, Honeypot) als HTML ausgeben – für Formulare außerhalb von CF7
+     * (Kommentare, Registrierung). Das Skript füllt den Zeitstempel beim Laden der Seite.
+     */
+    public static function print_fields(): void {
+        self::enqueue();
+        if ( FGR_AS_Config::get( 'min_seconds' ) > 0 ) {
+            echo '<input type="hidden" name="' . esc_attr( self::F_TIME ) . '" value="" />';
+            echo '<input type="hidden" name="' . esc_attr( self::F_SIG ) . '" value="" />';
+        }
+        if ( FGR_AS_Config::get( 'honeypot' ) ) {
+            echo '<p class="fgr-as-hp" aria-hidden="true" style="position:absolute!important;left:-9999px!important;width:1px!important;height:1px!important;overflow:hidden!important"><label>Dieses Feld bitte leer lassen <input type="text" name="' . esc_attr( self::F_HONEY ) . '" value="" size="20" tabindex="-1" autocomplete="off" /></label></p>';
+        }
+    }
+
     public static function enqueue(): void {
         static $done = false;
         if ( $done ) {
@@ -171,24 +186,9 @@ class FGR_AS_Rules {
         $c   = array_merge( FGR_AS_Config::all(), $override );
         $now = $now ?? time();
 
-        // Honeypot
-        if ( $c['honeypot'] && '' !== trim( (string) ( $raw[ self::F_HONEY ] ?? '' ) ) ) {
-            return 'honeypot';
-        }
-
-        // Zeitprüfung
-        if ( $c['min_seconds'] > 0 ) {
-            $t = (string) ( $raw[ self::F_TIME ] ?? '' );
-            $s = (string) ( $raw[ self::F_SIG ] ?? '' );
-            if ( ! ctype_digit( $t ) || ! hash_equals( self::sign( (int) $t ), $s ) || (int) $t > $now + 60 || $now - (int) $t > self::TOKEN_MAX_AGE ) {
-                return 'no_token';
-            }
-            if ( get_transient( self::used_key( $s ) ) ) {
-                return 'no_token'; // schon für eine verschickte Nachricht verwendet
-            }
-            if ( $now - (int) $t < $c['min_seconds'] ) {
-                return 'too_fast';
-            }
+        $bot = self::bot_check( $raw, $now, $c );
+        if ( '' !== $bot ) {
+            return $bot;
         }
 
         $fields   = self::fields( array_keys( $data ), $tags, $c );
@@ -244,6 +244,36 @@ class FGR_AS_Rules {
         $terms = FGR_AS_Blocklist::terms();
         if ( $terms && '' !== FGR_AS_Blocklist::match( implode( "\n", $all ), $terms ) ) {
             return 'blocklist';
+        }
+        return '';
+    }
+
+    /**
+     * Bot-Merkmale aus den eigenen Feldern: Honeypot ausgefüllt, kein gültiger Zeitstempel, zu schnell.
+     * Gibt 'honeypot', 'no_token', 'too_fast' oder '' zurück. Auch für Registrierungen (FGR_AS_Woo).
+     */
+    public static function bot_check( array $raw, ?int $now = null, ?array $c = null ): string {
+        $c   = $c ?? FGR_AS_Config::all();
+        $now = $now ?? time();
+
+        // Honeypot
+        if ( $c['honeypot'] && '' !== trim( (string) ( $raw[ self::F_HONEY ] ?? '' ) ) ) {
+            return 'honeypot';
+        }
+
+        // Zeitprüfung
+        if ( $c['min_seconds'] > 0 ) {
+            $t = (string) ( $raw[ self::F_TIME ] ?? '' );
+            $s = (string) ( $raw[ self::F_SIG ] ?? '' );
+            if ( ! ctype_digit( $t ) || ! hash_equals( self::sign( (int) $t ), $s ) || (int) $t > $now + 60 || $now - (int) $t > self::TOKEN_MAX_AGE ) {
+                return 'no_token';
+            }
+            if ( get_transient( self::used_key( $s ) ) ) {
+                return 'no_token'; // schon für eine verschickte Nachricht verwendet
+            }
+            if ( $now - (int) $t < $c['min_seconds'] ) {
+                return 'too_fast';
+            }
         }
         return '';
     }

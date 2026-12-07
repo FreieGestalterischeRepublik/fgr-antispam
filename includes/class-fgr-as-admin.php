@@ -538,7 +538,7 @@ class FGR_AS_Admin {
         };
         $logging = array_filter( [ $c['reporting'] ? 'blockierte' : '', $c['log_passed'] ? 'durchgelassene' : '' ] );
         ?>
-        <p>Schützt die Contact-Form-7-Formulare und auf Wunsch die Kommentare dieser Seite vor Spam, komplett auf diesem Server, ohne externe Dienste. Diese Seite sehen nur Administratoren mit einer @fgr.design-Adresse.</p>
+        <p>Schützt die Contact-Form-7-Formulare und auf Wunsch Kommentare, Registrierungen und die WooCommerce-Kasse dieser Seite vor Spam und Missbrauch, komplett auf diesem Server, ohne externe Dienste. Diese Seite sehen nur Administratoren mit einer @fgr.design-Adresse.</p>
 
         <div class="fgr-as-box">
             <h2>Status</h2>
@@ -554,6 +554,33 @@ class FGR_AS_Admin {
                     echo '<span class="fgr-as-ok">werden geprüft</span>' . ( $c['comment_reviews'] ? ' (mit Produktbewertungen)' : '' ) . ' · Treffer im Inhalt: ' . ( 'reject' === $c['comment_action'] ? 'abweisen' : 'Spam-Ordner' );
                     $sample = FGR_AS_Comments::sample_post();
                     echo '<br>Kommentarformular: ' . ( $sample ? '<span id="fgr-as-cselftest" class="fgr-as-muted" data-url="' . esc_url( get_permalink( $sample ) ) . '">wird geprüft …</span>' : '<span class="fgr-as-muted">kein veröffentlichter Beitrag mit offenen Kommentaren zum Prüfen</span>' );
+                }
+            ?></p>
+            <p>Registrierung: <?php
+                $reg_forms = FGR_AS_Woo::registration_forms();
+                if ( ! $c['registration'] ) {
+                    echo '<span class="fgr-as-muted">nicht geprüft</span>' . ( $reg_forms ? ' <span class="description">(offen: ' . esc_html( implode( ', ', array_keys( $reg_forms ) ) ) . ' – Prüfung unten einschalten?)</span>' : '' );
+                } else {
+                    echo '<span class="fgr-as-ok">wird geprüft</span>' . ( $c['disposable'] ? ' · Wegwerf-Adressen gesperrt' : '' ) . ' · ' . ( $c['register_limit'] ? 'höchstens ' . (int) $c['register_limit'] . ' Konten pro IP und Stunde' : 'ohne Mengengrenze' );
+                    if ( ! $reg_forms ) {
+                        echo '<br><span class="fgr-as-muted">Auf dieser Seite ist keine Registrierung offen (WooCommerce „Mein Konto“ und WordPress-Registrierung aus).</span>';
+                    }
+                    foreach ( $reg_forms as $label => $url ) {
+                        echo '<br>' . esc_html( $label ) . ': <span class="fgr-as-rselftest fgr-as-muted" data-url="' . esc_url( $url ) . '">wird geprüft …</span>';
+                    }
+                }
+            ?></p>
+            <p>WooCommerce-Kasse: <?php
+                if ( ! class_exists( 'WooCommerce' ) ) {
+                    echo '<span class="fgr-as-muted">WooCommerce ist nicht aktiv</span>';
+                } elseif ( ! $c['wc_checkout'] ) {
+                    echo '<span class="fgr-as-muted">nicht geschützt</span>';
+                } else {
+                    $limits = array_filter( [
+                        $c['checkout_attempts'] ? 'höchstens ' . (int) $c['checkout_attempts'] . ' Bestellversuche' : '',
+                        $c['checkout_failed'] ? 'höchstens ' . (int) $c['checkout_failed'] . ' fehlgeschlagene Zahlungen' : '',
+                    ] );
+                    echo $limits ? '<span class="fgr-as-ok">geschützt</span> · ' . esc_html( implode( ' und ', $limits ) ) . ' pro IP und Stunde' : '<span class="fgr-as-warn">eingeschaltet, aber beide Grenzen stehen auf 0</span>';
                 }
             ?></p>
             <p>Zeitstempel für die Zeitprüfung: <span id="fgr-as-selftest" class="fgr-as-muted">wird geprüft …</span></p>
@@ -631,6 +658,19 @@ class FGR_AS_Admin {
                     <p><label><input type="checkbox" name="block_pings" value="1" <?php checked( $c['block_pings'] ); echo $lock( 'block_pings' ); ?>> Pingbacks und Trackbacks ablehnen</label></p>
                     <p class="description">Es gelten Zeitprüfung, Honeypot, Zeichensätze, Sperrliste und „Hinweis bei Ablehnung“ von oben. HTML zählt bei Kommentaren nur mit Links, Bildern oder Skripten (<code>&lt;b&gt;</code> oder <code>&lt;em&gt;</code> sind erlaubt). Bot-Merkmale (Honeypot, kein Zeitstempel, zu schnell) werden immer abgewiesen. Im <strong>Spam-Ordner</strong> (Kommentare → Spam) lassen sich Fehlalarme wiederherstellen. Eingeloggte Benutzer werden nicht geprüft.<br>
                         Nach dem Einschalten den Status oben prüfen: Gibt das Theme das Kommentarformular nicht über <code>comment_form()</code> aus (z. B. wpDiscuz), fehlen die versteckten Felder und jeder Kommentar würde abgewiesen – dann Zeitprüfung auf 0 stellen oder die Prüfung hier aus lassen.</p></td></tr>
+                <tr><th>Registrierung</th><td>
+                    <p style="margin-top:0"><label><input type="checkbox" name="registration" value="1" <?php checked( $c['registration'] ); echo $lock( 'registration' ); ?>> <strong>Registrierung neuer Konten prüfen</strong></label> <span class="description">(WooCommerce „Mein Konto“ und WordPress-Registrierung)</span></p>
+                    <p><label><input type="checkbox" name="disposable" value="1" <?php checked( $c['disposable'] ); echo $lock( 'disposable' ); ?>> Wegwerf-E-Mail-Adressen ablehnen</label> <span class="description">(z. B. mailinator.com, 10minutemail.com, trashmail.de)</span></p>
+                    <p>höchstens <input type="number" name="register_limit" min="0" max="99" value="<?php echo (int) $c['register_limit']; ?>" class="small-text"<?php echo $lock( 'register_limit' ); ?>> neue Konten pro IP-Adresse und Stunde <span class="description">(0 = unbegrenzt)</span></p>
+                    <p class="description">Es gelten Zeitprüfung, Honeypot und „Hinweis bei Ablehnung“ von oben, dazu „Adresse im Namen“, falls das Formular Vor- und Nachname abfragt. Keine Sperrliste und keine Zeichensatzprüfung, dafür sind E-Mail-Adresse und Benutzername zu kurz. Kundenkonten, die beim Bestellen an der Kasse angelegt werden, prüft diese Einstellung nicht.<br>
+                        Nach dem Einschalten den Status oben prüfen: Gibt ein Seitenbaukasten oder Plugin das Registrierungsformular ohne die Aktion <code>woocommerce_register_form</code> bzw. <code>register_form</code> aus, fehlen die versteckten Felder und jede Registrierung würde abgewiesen.</p></td></tr>
+                <tr><th>WooCommerce-Kasse</th><td>
+                    <?php if ( ! class_exists( 'WooCommerce' ) ) : ?><p class="description" style="margin-top:0">WooCommerce ist auf dieser Seite nicht aktiv – die Einstellung wirkt erst, wenn es aktiviert wird.</p><?php endif; ?>
+                    <p style="margin-top:0"><label><input type="checkbox" name="wc_checkout" value="1" <?php checked( $c['wc_checkout'] ); echo $lock( 'wc_checkout' ); ?>> <strong>Kasse vor Kartentests schützen</strong></label></p>
+                    <p>höchstens <input type="number" name="checkout_attempts" min="0" max="99" value="<?php echo (int) $c['checkout_attempts']; ?>" class="small-text"<?php echo $lock( 'checkout_attempts' ); ?>> Bestellversuche und
+                        höchstens <input type="number" name="checkout_failed" min="0" max="99" value="<?php echo (int) $c['checkout_failed']; ?>" class="small-text"<?php echo $lock( 'checkout_failed' ); ?>> fehlgeschlagene Zahlungen pro IP-Adresse und Stunde <span class="description">(0 = unbegrenzt)</span></p>
+                    <p class="description">Bei einem <strong>Kartentest</strong> probieren Bots gestohlene Kreditkarten mit vielen kleinen Bestellungen aus. Der Shop zahlt dafür Gebühren, und der Zahlungsanbieter kann das Konto sperren. Hier wird deshalb nur gezählt: Bestellversuche (klassische Kasse und Block-Checkout) und Bestellungen mit Status „Fehlgeschlagen“. Ist eine Grenze erreicht, lehnt die Kasse von dieser IP-Adresse eine Stunde lang neue Versuche mit einem Hinweis ab. Keine versteckten Felder und keine Inhaltsprüfung, damit Express-Zahlungen (Apple Pay, PayPal-Buttons) und Checkout-Plugins weiter funktionieren. Administratoren und Shop-Manager werden nie gebremst.<br>
+                        Wurde ein echter Kunde gesperrt: <code>wp fgr-spam unblock &lt;IP-Adresse&gt;</code> oder eine Stunde warten. Liegt die Seite hinter einem Proxy oder CDN (z. B. Cloudflare), sehen alle Besucher gleich aus – dann nicht einschalten oder die echte IP über den Filter <code>fgr_antispam_client_ip</code> liefern.</p></td></tr>
             </table>
             <?php submit_button( 'Einstellungen speichern' ); ?>
         </form>
@@ -660,9 +700,9 @@ class FGR_AS_Admin {
                 .catch( function ( e ) { out.textContent = '✗ nicht abrufbar (' + e.message + ') – mit aktiver Zeitprüfung würde jede Anfrage abgelehnt. Zeitprüfung auf 0 stellen oder Sperre prüfen.'; out.className = 'fgr-as-warn'; } );
 
             // Kommentarformular: stehen die versteckten Felder im HTML eines Beitrags?
+            var need = <?php echo wp_json_encode( array_values( array_filter( [ $c['min_seconds'] > 0 ? FGR_AS_Rules::F_TIME : '', $c['honeypot'] ? FGR_AS_Rules::F_HONEY : '' ] ) ) ); ?>;
             var cout = document.getElementById( 'fgr-as-cselftest' );
             if ( cout ) {
-                var need = <?php echo wp_json_encode( array_values( array_filter( [ $c['min_seconds'] > 0 ? FGR_AS_Rules::F_TIME : '', $c['honeypot'] ? FGR_AS_Rules::F_HONEY : '' ] ) ) ); ?>;
                 fetch( cout.getAttribute( 'data-url' ), { credentials: 'same-origin', cache: 'no-store' } )
                     .then( function ( r ) { if ( ! r.ok ) { throw new Error( 'HTTP ' + r.status ); } return r.text(); } )
                     .then( function ( html ) {
@@ -677,15 +717,40 @@ class FGR_AS_Admin {
                     } )
                     .catch( function ( e ) { cout.textContent = 'konnte nicht geprüft werden (' + e.message + ')'; } );
             }
+
+            // Registrierungsformulare: als Besucher (ohne Anmeldung) laden und die versteckten Felder suchen
+            document.querySelectorAll( '.fgr-as-rselftest' ).forEach( function ( rout ) {
+                fetch( rout.getAttribute( 'data-url' ), { credentials: 'omit', cache: 'no-store' } )
+                    .then( function ( r ) { if ( ! r.ok ) { throw new Error( 'HTTP ' + r.status ); } return r.text(); } )
+                    .then( function ( html ) {
+                        if ( ! /<form[^>]+(id="registerform"|class="[^"]*woocommerce-form-register)/i.test( html ) ) {
+                            rout.textContent = '? kein Registrierungsformular gefunden (Seitenbaukasten, Passwortschutz oder Wartungsmodus?) – bitte von Hand testen';
+                            rout.className = 'fgr-as-rselftest fgr-as-warn';
+                            return;
+                        }
+                        var missing = need.filter( function ( n ) { return html.indexOf( 'name="' + n + '"' ) < 0; } );
+                        rout.textContent = missing.length ? '✗ versteckte Felder fehlen (' + missing.join( ', ' ) + ') – Registrierungen würden abgewiesen. Zeitprüfung auf 0 stellen oder Registrierungsprüfung ausschalten.' : '✓ versteckte Felder vorhanden';
+                        rout.className = 'fgr-as-rselftest ' + ( missing.length ? 'fgr-as-warn' : 'fgr-as-ok' );
+                    } )
+                    .catch( function ( e ) { rout.textContent = 'konnte nicht geprüft werden (' + e.message + ')'; } );
+            } );
         } )();
         </script>
         <?php
     }
 
     private static function privacy_text( array $c ): string {
-        $text = "Schutz vor Spam in Kontaktformularen" . ( $c['comments'] ? ' und Kommentaren' : '' ) . "\nZum Schutz vor missbräuchlicher Nutzung unserer Kontaktformulare (Spam) prüfen wir eingehende Nachrichten automatisiert auf typische Spam-Merkmale, z. B. Links, HTML, bestimmte Begriffe, die Ausfüllzeit und ein für Menschen unsichtbares Prüffeld. Die Prüfung findet ausschließlich auf unserem eigenen Server statt; es werden keine Daten an Dritte übermittelt.";
+        $where = array_filter( [ 'in Kontaktformularen', $c['comments'] ? 'in Kommentaren' : '', $c['registration'] ? 'bei der Registrierung' : '', $c['wc_checkout'] ? 'im Bestellprozess' : '' ] );
+        $last  = array_pop( $where );
+        $text  = 'Schutz vor Spam' . ( $where ? ' ' . implode( ', ', $where ) . ' und ' : ' ' ) . $last . "\nZum Schutz vor missbräuchlicher Nutzung unserer Kontaktformulare (Spam) prüfen wir eingehende Nachrichten automatisiert auf typische Spam-Merkmale, z. B. Links, HTML, bestimmte Begriffe, die Ausfüllzeit und ein für Menschen unsichtbares Prüffeld. Die Prüfung findet ausschließlich auf unserem eigenen Server statt; es werden keine Daten an Dritte übermittelt.";
         if ( $c['comments'] ) {
             $text .= ' Dasselbe gilt für Kommentare; als Spam erkannte Kommentare werden abgewiesen oder als Spam markiert und nicht veröffentlicht.';
+        }
+        if ( $c['registration'] ) {
+            $text .= ' Bei der Registrierung eines Kundenkontos prüfen wir ebenfalls die Ausfüllzeit und das unsichtbare Prüffeld' . ( $c['disposable'] ? ', lehnen Adressen bekannter Wegwerf-E-Mail-Dienste ab' : '' ) . ( $c['register_limit'] ? ' und begrenzen die Zahl neuer Konten je IP-Adresse' : '' ) . '.';
+        }
+        if ( $c['wc_checkout'] && class_exists( 'WooCommerce' ) ) {
+            $text .= ' Zum Schutz vor Missbrauch der Bezahlfunktion (Ausprobieren gestohlener Zahlungsdaten) zählen wir Bestellversuche und fehlgeschlagene Zahlungen je IP-Adresse. Dafür speichern wir die IP-Adresse nur als nicht rückrechenbaren Hash für höchstens eine Stunde sowie diesen Hash an der jeweiligen Bestellung.';
         }
         if ( $c['reporting'] ) {
             $text .= ' Als Spam abgewiesene Einsendungen protokollieren wir zur Kontrolle der Prüfregeln für ' . (int) $c['retention'] . ' Tage in gekürzter Form (Zeitpunkt, Formular, Prüfergebnis, technische Merkmale wie die Ausfüllzeit, IP-Adresse nur als nicht rückrechenbarer Hash und ein Auszug des Textes von höchstens 200 Zeichen ohne E-Mail-Adressen und Telefonnummern) und löschen sie danach automatisch.';

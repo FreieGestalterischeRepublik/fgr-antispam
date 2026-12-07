@@ -34,9 +34,15 @@ class FGR_AS_Log {
         'too_short' => 'Nachricht zu kurz',
         'blocklist' => 'Begriff aus der Sperrliste',
         'pings'     => 'Pingback/Trackback',
+        'disposable'   => 'Wegwerf-E-Mail-Adresse (Registrierung)',
+        'rate_limit'   => 'zu viele Versuche von dieser IP-Adresse (Registrierung oder Kasse)',
+        'card_testing' => 'zu viele fehlgeschlagene Zahlungen von dieser IP-Adresse (Kartentest)',
         'other'     => 'von Contact Form 7 oder WordPress selbst abgelehnt (z. B. Sperrliste über IP/Browser, Akismet)',
         'passed'    => 'durchgelassen',
     ];
+
+    /** Einträge ohne Nachrichtentext (Registrierung, Kasse) – fließen nicht in die Wortvorschläge ein */
+    const NO_TERMS = [ 999999003, 999999004 ];
 
     const VERDICTS = [ '' => 'nicht bewertet', 'spam' => 'Spam', 'ham' => 'kein Spam' ];
 
@@ -100,7 +106,7 @@ class FGR_AS_Log {
 ) $charset;" );
         // Worthäufigkeiten einmalig aus dem vorhandenen Protokoll nachtragen
         if ( $before > 0 && $before < 3 ) {
-            foreach ( $wpdb->get_results( 'SELECT excerpt, created_at FROM ' . self::table() . " WHERE (result = 'blocked' AND verdict <> 'ham') OR verdict = 'spam'", ARRAY_A ) as $r ) {
+            foreach ( $wpdb->get_results( 'SELECT excerpt, created_at FROM ' . self::table() . " WHERE ((result = 'blocked' AND verdict <> 'ham') OR verdict = 'spam')" . ' AND form_id NOT IN (' . implode( ',', self::NO_TERMS ) . ')', ARRAY_A ) as $r ) {
                 self::bump_terms( $r['excerpt'], 1, substr( $r['created_at'], 0, 10 ) );
             }
         }
@@ -156,7 +162,7 @@ class FGR_AS_Log {
             'INSERT INTO ' . self::table( 'count' ) . ' (day, form_id, rule, hits) VALUES (%s, %d, %s, 1) ON DUPLICATE KEY UPDATE hits = hits + 1',
             gmdate( 'Y-m-d', $now ), $form_id, $rule
         ) );
-        if ( ! $passed ) {
+        if ( ! $passed && ! in_array( $form_id, self::NO_TERMS, true ) ) {
             self::bump_terms( self::excerpt( $text ), 1 );
         }
     }
@@ -280,7 +286,7 @@ class FGR_AS_Log {
         $in = implode( ',', $ids );
         // Worthäufigkeiten nachziehen, wenn ein Eintrag dadurch zu Spam wird oder kein Spam mehr ist
         // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
-        foreach ( $wpdb->get_results( 'SELECT result, verdict, excerpt FROM ' . self::table() . " WHERE id IN ($in)", ARRAY_A ) as $r ) {
+        foreach ( $wpdb->get_results( 'SELECT result, verdict, excerpt FROM ' . self::table() . " WHERE id IN ($in) AND form_id NOT IN (" . implode( ',', self::NO_TERMS ) . ')', ARRAY_A ) as $r ) {
             $was = self::is_spam( $r['result'], $r['verdict'] );
             $now = self::is_spam( $r['result'], $verdict );
             if ( $was !== $now ) {
@@ -339,7 +345,7 @@ class FGR_AS_Log {
     private static function ham_terms(): array {
         global $wpdb;
         $out = [];
-        foreach ( $wpdb->get_col( 'SELECT excerpt FROM ' . self::table() . " WHERE (result = 'passed' AND verdict <> 'spam') OR verdict = 'ham'" ) as $excerpt ) {
+        foreach ( $wpdb->get_col( 'SELECT excerpt FROM ' . self::table() . " WHERE ((result = 'passed' AND verdict <> 'spam') OR verdict = 'ham')" . ' AND form_id NOT IN (' . implode( ',', self::NO_TERMS ) . ')' ) as $excerpt ) {
             foreach ( self::terms_of( (string) $excerpt ) as $t ) {
                 $out[ $t ] = ( $out[ $t ] ?? 0 ) + 1;
             }
@@ -420,6 +426,12 @@ class FGR_AS_Log {
         }
         if ( FGR_AS_Comments::LOG_REVIEWS === $id ) {
             return 'Produktbewertungen';
+        }
+        if ( FGR_AS_Woo::LOG_REGISTER === $id ) {
+            return 'Registrierung';
+        }
+        if ( FGR_AS_Woo::LOG_CHECKOUT === $id ) {
+            return 'Kasse';
         }
         $title = $id ? get_the_title( $id ) : '';
         return $title ? $title . ' (#' . $id . ')' : ( $id ? '#' . $id : '–' );

@@ -1,5 +1,5 @@
 /**
- * FGR Antispam: holt beim Laden einen frisch signierten Zeitstempel und trägt ihn in alle CF7-Formulare und Kommentarformulare ein.
+ * FGR Antispam: holt beim Laden einen frisch signierten Zeitstempel und trägt ihn in alle CF7-, Kommentar- und Registrierungsformulare ein.
  * Funktioniert auch mit Seiten-Cache, weil der Zeitstempel nicht im HTML steht.
  * Nach dem Absenden und nach langer Inaktivität wird ein neuer geholt.
  */
@@ -38,7 +38,7 @@
 	}
 
 	function load() {
-		var forms = document.querySelectorAll( 'form.wpcf7-form, form#commentform, form.comment-form' );
+		var forms = document.querySelectorAll( 'form.wpcf7-form, form#commentform, form.comment-form, form.woocommerce-form-register, form#registerform' );
 		if ( ! forms.length ) {
 			return;
 		}

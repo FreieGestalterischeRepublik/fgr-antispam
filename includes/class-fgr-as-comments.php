@@ -52,14 +52,7 @@ class FGR_AS_Comments {
 
     /** versteckte Felder im Kommentarformular (auch WooCommerce-Bewertungen, Block-Themes) */
     public static function fields(): void {
-        FGR_AS_Rules::enqueue();
-        if ( FGR_AS_Config::get( 'min_seconds' ) > 0 ) {
-            echo '<input type="hidden" name="' . esc_attr( FGR_AS_Rules::F_TIME ) . '" value="" />';
-            echo '<input type="hidden" name="' . esc_attr( FGR_AS_Rules::F_SIG ) . '" value="" />';
-        }
-        if ( FGR_AS_Config::get( 'honeypot' ) ) {
-            echo '<p class="fgr-as-hp" aria-hidden="true" style="position:absolute!important;left:-9999px!important;width:1px!important;height:1px!important;overflow:hidden!important"><label>Dieses Feld bitte leer lassen <input type="text" name="' . esc_attr( FGR_AS_Rules::F_HONEY ) . '" value="" size="20" tabindex="-1" autocomplete="off" /></label></p>';
-        }
+        FGR_AS_Rules::print_fields();
     }
 
     // ── Prüfung ──────────────────────────────────────────────────────────────

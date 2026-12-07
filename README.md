@@ -1,6 +1,6 @@
 # FGR Antispam
 
-Ein Plugin der Freien Gestalterischen Republik. Schützt Contact-Form-7-Formulare und auf Wunsch Blog-Kommentare vor Spam – komplett auf dem Server der Seite, ohne externe Dienste (kein Akismet, reCAPTCHA, Turnstile, keine DNSBL- oder Geo-IP-Abfragen).
+Ein Plugin der Freien Gestalterischen Republik. Schützt Contact-Form-7-Formulare und auf Wunsch Blog-Kommentare, Registrierungen und die WooCommerce-Kasse vor Spam und Missbrauch – komplett auf dem Server der Seite, ohne externe Dienste (kein Akismet, reCAPTCHA, Turnstile, keine DNSBL- oder Geo-IP-Abfragen).
 
 ## Prüfungen
 
@@ -72,6 +72,31 @@ Einstellung „Blog-Kommentare prüfen“ (`comments`). Gleiche Bausteine wie be
 - Protokoll wie bei CF7, „Formular“ = Kennung `999999001` (Kommentare) bzw. `999999002` (Produktbewertungen), angezeigt als „Kommentare“/„Produktbewertungen“. Keine vollständige Speicherung, die Kommentare liegen ohnehin in WordPress.
 - **Selbsttest** im Status: lädt den neuesten Beitrag mit offenen Kommentaren und prüft, ob die versteckten Felder im Formular stehen. Gibt ein Theme oder Plugin (z. B. wpDiscuz) das Formular nicht über `comment_form()` aus, fehlen sie und jeder Kommentar würde mit `no_token` abgewiesen → Zeitprüfung auf 0 oder Kommentarprüfung aus.
 
+## Registrierung (ab v1.8.0, Standard aus)
+
+Einstellung „Registrierung neuer Konten prüfen“ (`registration`), gilt für WooCommerce „Mein Konto“ (`woocommerce_register_form` / `woocommerce_process_registration_errors`) und `wp-login.php?action=register` (`register_form` / `registration_errors`).
+
+- Bot-Merkmale wie bei Kommentaren: `honeypot`, `no_token`, `too_fast` (gemeinsame Prüfung `FGR_AS_Rules::bot_check()`, Felder per `FGR_AS_Rules::print_fields()`).
+- `name_url`: Internetadresse in Vor-/Nachname (`first_name`, `last_name`, `billing_*`, `account_*`), falls das Formular sie abfragt.
+- `disposable` (Einstellung `disposable`, Standard an): Domain der E-Mail-Adresse oder eine übergeordnete Domain steht in `includes/disposable-domains.php` (Filter `fgr_antispam_disposable_domains`).
+- `rate_limit`: mehr als `register_limit` (Standard 3, 0 = aus) angelegte Konten pro IP in der letzten Stunde.
+- Keine Sperrliste, keine Zeichensatzprüfung (E-Mail und Benutzername sind zu kurz zum sicheren Urteilen).
+- Meldungen: Wegwerf-Adresse, zu viele Konten und Adresse im Namen bekommen einen eigenen Text, Bot-Merkmale den „Hinweis bei Ablehnung“ oder einen Standardtext (Filter `fgr_antispam_registration_message`).
+- Konten, die an der Kasse angelegt werden, prüft das nicht.
+- Protokoll: „Formular“ `999999003` = „Registrierung“, als Text nur die Domain der E-Mail-Adresse.
+- **Selbsttest** im Status: lädt „Mein Konto“ bzw. die WordPress-Registrierung ohne Anmeldung und sucht die versteckten Felder.
+
+## WooCommerce-Kasse (ab v1.8.0, Standard aus)
+
+Einstellung „Kasse vor Kartentests schützen“ (`wc_checkout`). Bewusst **nur Zähler**, keine versteckten Felder und keine Inhaltsprüfung: Express-Zahlungen (Apple Pay, PayPal-Buttons), Block-Checkout und Checkout-Plugins schicken keine eigenen Felder mit, und ein verlorener Kauf kostet mehr als Spam.
+
+- `rate_limit`: mehr als `checkout_attempts` (Standard 15) Bestellversuche pro IP in der letzten Stunde. Gezählt wird klassisch in `woocommerce_after_checkout_validation` (nur ohne Eingabefehler), im Block-Checkout jeder POST an `/wc/store(/v1)/checkout` (`rest_pre_dispatch`, Antwort 429).
+- `card_testing`: mehr als `checkout_failed` (Standard 5) fehlgeschlagene Zahlungen pro IP in der letzten Stunde. Beim Bestellen wird der IP-Hash als Meta `_fgr_as_ip` an der Bestellung gespeichert, `woocommerce_order_status_failed` zählt für diesen Hash – auch wenn ein Webhook des Zahlungsanbieters den Status setzt.
+- Gesperrte Versuche zählen nicht mit. Administratoren und Shop-Manager (`manage_woocommerce`) werden nie gebremst. Meldung per Filter `fgr_antispam_checkout_message`.
+- IP nur aus `REMOTE_ADDR` (Proxy-Header lassen sich fälschen), hinter Proxy/CDN per Filter `fgr_antispam_client_ip`. Zähler als Transients `fgr_as_rl_<reg|try|fail>_<Hash>` mit 1 Stunde Laufzeit.
+- Entsperren: `wp fgr-spam unblock <IP>`.
+- Protokoll: „Formular“ `999999004` = „Kasse“, ohne Text.
+
 ## Protokoll (optional, Standard aus)
 
 - **Blockierte Einsendungen** protokollieren, aufbewahren 1–30 Tage (Standard 14, Einstellung `retention`).
@@ -95,7 +120,7 @@ Ohne Haken wird nichts gespeichert. Beim Abschalten bleiben vorhandene Daten bis
 
 Sichtbar nur für Administratoren mit einer `@fgr.design`-Adresse (Filter `fgr_antispam_can_manage`). Andere Administratoren sehen nur einen Hinweis, ihre POSTs werden ignoriert. Das ist ein Sichtschutz, keine Sicherheitsgrenze: Ein Administrator kann ohnehin Benutzer anlegen und Plugins bearbeiten.
 
-Jede Einstellung lässt sich in der `wp-config.php` festlegen, z. B. `define( 'FGR_ANTISPAM_MAX_LINKS', 2 );` (Schlüssel in Großbuchstaben mit Präfix `FGR_ANTISPAM_`: `ENABLED`, `CENTRAL`, `CENTRAL_URL`, `EXCEPTIONS`, `MAX_LINKS`, `BLOCK_SCRIPTS`, `BLOCK_HTML`, `MIN_LENGTH`, `MIN_SECONDS`, `HONEYPOT`, `NAME_FIELDS`, `NAME_EXCLUDE`, `MESSAGE_FIELDS`, `MESSAGE_EXCLUDE`, `MESSAGE`, `REPORTING`, `LOG_PASSED`, `RETENTION`, `RETENTION_PASSED`, `STORE_FULL`, `COMMENTS`, `COMMENT_REVIEWS`, `COMMENT_MAX_LINKS`, `COMMENT_MIN_LENGTH`, `COMMENT_ACTION`, `BLOCK_PINGS`). Das Feld ist dann im Backend gesperrt.
+Jede Einstellung lässt sich in der `wp-config.php` festlegen, z. B. `define( 'FGR_ANTISPAM_MAX_LINKS', 2 );` (Schlüssel in Großbuchstaben mit Präfix `FGR_ANTISPAM_`: `ENABLED`, `CENTRAL`, `CENTRAL_URL`, `EXCEPTIONS`, `MAX_LINKS`, `BLOCK_SCRIPTS`, `BLOCK_HTML`, `MIN_LENGTH`, `MIN_SECONDS`, `HONEYPOT`, `NAME_FIELDS`, `NAME_EXCLUDE`, `MESSAGE_FIELDS`, `MESSAGE_EXCLUDE`, `MESSAGE`, `REPORTING`, `LOG_PASSED`, `RETENTION`, `RETENTION_PASSED`, `STORE_FULL`, `COMMENTS`, `COMMENT_REVIEWS`, `COMMENT_MAX_LINKS`, `COMMENT_MIN_LENGTH`, `COMMENT_ACTION`, `BLOCK_PINGS`, `REGISTRATION`, `DISPOSABLE`, `REGISTER_LIMIT`, `WC_CHECKOUT`, `CHECKOUT_ATTEMPTS`, `CHECKOUT_FAILED`). Das Feld ist dann im Backend gesperrt.
 
 ## WP-CLI
 
@@ -108,6 +133,7 @@ Jede Einstellung lässt sich in der `wp-config.php` festlegen, z. B. `define( 'F
 | `wp fgr-spam hub-import <datei\|https-url>` | nur Zentrale: Liste importieren und freigeben, `#`-Überschriften → Gruppen |
 | `wp fgr-spam refresh` | zentrale Liste neu laden |
 | `wp fgr-spam test "<text>" [--name=<name>]` | Text gegen die Regeln prüfen |
+| `wp fgr-spam unblock <ip>` | Zähler (Registrierung, Kasse) einer IP zurücksetzen |
 
 ## Dateien
 
@@ -118,6 +144,8 @@ fgr-antispam/
 │   ├── class-fgr-as-config.php      # Einstellungen, Konstanten, Geheimnis, Zugriff
 │   ├── class-fgr-as-blocklist.php   # zentrale Liste, Zusammenführung, Abgleich
 │   ├── class-fgr-as-rules.php       # Prüfregeln, Zeitstempel, Honeypot
+│   ├── class-fgr-as-woo.php         # Registrierung, WooCommerce-Kasse (Zähler pro IP)
+│   ├── disposable-domains.php       # Wegwerf-E-Mail-Dienste
 │   ├── class-fgr-as-comments.php    # Prüfung von Kommentaren (ab v1.7.0)
 │   ├── class-fgr-as-log.php         # Protokoll, Zähler, Aufräumen
 │   ├── class-fgr-as-admin.php       # Backend

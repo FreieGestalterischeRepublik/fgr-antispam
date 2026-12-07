@@ -14,5 +14,10 @@ foreach ( [ 'fgr_antispam', 'fgr_antispam_secret', 'fgr_antispam_central', 'fgr_
     delete_option( $option );
 }
 $wpdb->query( "DELETE FROM {$wpdb->options} WHERE option_name LIKE '\\_transient\\_fgr\\_as\\_%' OR option_name LIKE '\\_transient\\_timeout\\_fgr\\_as\\_%'" );
+// IP-Hash an Bestellungen (Kartentest-Schutz, ab v1.8.0) – klassische Bestellungen und HPOS
+$wpdb->query( "DELETE FROM {$wpdb->postmeta} WHERE meta_key = '_fgr_as_ip'" );
+if ( $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $wpdb->prefix . 'wc_orders_meta' ) ) ) {
+    $wpdb->query( "DELETE FROM {$wpdb->prefix}wc_orders_meta WHERE meta_key = '_fgr_as_ip'" );
+}
 wp_clear_scheduled_hook( 'fgr_antispam_daily' );
 wp_clear_scheduled_hook( 'fgr_antispam_refresh' );

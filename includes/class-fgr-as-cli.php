@@ -2,7 +2,7 @@
 defined( 'ABSPATH' ) || exit;
 
 /**
- * WP-CLI: wp fgr-spam report | entries | refresh | test
+ * WP-CLI: wp fgr-spam report | entries | refresh | test | unblock
  */
 class FGR_AS_CLI {
 
@@ -173,6 +173,27 @@ class FGR_AS_CLI {
         }
         $c = FGR_AS_Hub::import( $text );
         WP_CLI::success( "{$c['new']} neu, {$c['approved']} schon vorhanden (freigegeben), {$c['invalid']} ungültig." );
+    }
+
+    /**
+     * Zähler für eine IP-Adresse zurücksetzen (Registrierung und Kasse), z. B. wenn ein Kunde gesperrt wurde.
+     *
+     * <ip>
+     * : IP-Adresse des Kunden.
+     *
+     * ## EXAMPLES
+     *
+     *     wp fgr-spam unblock 203.0.113.7
+     */
+    public function unblock( $args ) {
+        $ip = (string) ( $args[0] ?? '' );
+        if ( false === filter_var( $ip, FILTER_VALIDATE_IP ) ) {
+            WP_CLI::error( 'Keine gültige IP-Adresse.' );
+        }
+        $hash = FGR_AS_Woo::ip_hash( $ip );
+        WP_CLI::log( sprintf( 'letzte Stunde: %d Konten, %d Bestellversuche, %d fehlgeschlagene Zahlungen', FGR_AS_Woo::hits( 'reg', $hash ), FGR_AS_Woo::hits( 'try', $hash ), FGR_AS_Woo::hits( 'fail', $hash ) ) );
+        FGR_AS_Woo::reset( $hash );
+        WP_CLI::success( 'Zähler für ' . $ip . ' zurückgesetzt.' );
     }
 
     private static function range( array $assoc ): array {

@@ -39,6 +39,13 @@ class FGR_AS_Config {
         'comment_min_length' => 0,         // 0 = aus („Danke!“ ist ein echter Kommentar)
         'comment_action'     => 'spam',    // Inhalts-Treffer: 'spam' = Spam-Ordner, 'reject' = abweisen
         'block_pings'        => true,      // Pingbacks und Trackbacks ablehnen (nur mit „comments“)
+        // Registrierung und WooCommerce-Kasse (ab v1.8.0)
+        'registration'       => false,     // Registrierung prüfen (WooCommerce „Mein Konto“ und wp-login.php)
+        'disposable'         => true,      // Wegwerf-E-Mail-Adressen ablehnen (nur mit „registration“)
+        'register_limit'     => 3,         // neue Konten pro IP und Stunde, 0 = unbegrenzt
+        'wc_checkout'        => false,     // Kasse vor Kartentests schützen
+        'checkout_attempts'  => 15,        // Bestellversuche pro IP und Stunde, 0 = unbegrenzt
+        'checkout_failed'    => 5,         // fehlgeschlagene Zahlungen pro IP und Stunde, 0 = unbegrenzt
     ];
 
     private static $cache = null;
@@ -90,6 +97,9 @@ class FGR_AS_Config {
             }
             if ( 'retention_passed' === $key ) {
                 return min( 730, max( 1, $value ) );
+            }
+            if ( in_array( $key, [ 'register_limit', 'checkout_attempts', 'checkout_failed' ], true ) ) {
+                return min( 99, $value );
             }
             return $value;
         }
