@@ -19,6 +19,8 @@ class FGR_AS_Config {
         'max_links'      => 1,
         'block_scripts'  => true,          // kyrillisch, chinesisch
         'block_html'     => true,          // HTML-Tags oder BBCode-Links in einem Feld
+        'block_gibberish' => true,         // Buchstabensalat in mindestens zwei Feldern
+        'block_ua'       => true,          // keine oder in Anführungszeichen gesetzte Browserkennung
         'min_length'     => 10,
         'min_seconds'    => 3,             // 0 = Zeitprüfung aus
         'honeypot'       => true,

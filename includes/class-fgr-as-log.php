@@ -25,11 +25,13 @@ class FGR_AS_Log {
     /** Regel-Kennungen und ihre Beschreibung */
     const RULES = [
         'honeypot'  => 'Honeypot-Feld ausgefüllt',
+        'bad_ua'    => 'keine oder defekte Browserkennung (Bot)',
         'no_token'  => 'ohne gültigen Zeitstempel (Formular nicht geladen, z. B. Bot sendet direkt)',
         'too_fast'  => 'zu schnell abgeschickt',
         'name_url'  => 'Adresse im Namensfeld',
         'script'    => 'kyrillische oder chinesische Zeichen',
         'html'      => 'HTML oder BBCode im Text',
+        'gibberish' => 'Buchstabensalat in mehreren Feldern',
         'links'     => 'zu viele Links',
         'too_short' => 'Nachricht zu kurz',
         'blocklist' => 'Begriff aus der Sperrliste',

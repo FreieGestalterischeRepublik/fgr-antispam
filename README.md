@@ -9,11 +9,13 @@ Alle Regeln laufen im CF7-Filter `wpcf7_spam` (Priorität 9, vor den eigenen Pr�
 | Kennung | Prüfung | Standard |
 |---|---|---|
 | `honeypot` | unsichtbares Feld `fgr_as_url` ausgefüllt (wird automatisch in jedes Formular eingefügt) | an |
+| `bad_ua` | keine Browserkennung (User-Agent) oder eine, die mit einem Anführungszeichen beginnt (ab v1.9.0); die Kennung wird nicht gespeichert | an |
 | `no_token` | kein gültiger, signierter Zeitstempel – Formular nicht geladen (Bot sendet direkt an den CF7-Endpunkt), Signatur falsch, älter als 24 Std. oder schon für eine verschickte Nachricht verwendet | mit Zeitprüfung |
 | `too_fast` | schneller abgeschickt als die Mindestzeit | 3 s |
 | `name_url` | Adresse im Namensfeld | an |
 | `html` | HTML-Tags (`<a href=…>`, `<img>`, `<script>`, `<div>`, `</p>` …, auch als `&lt;a`) oder BBCode-Links (`[url=…]`, `[link]`, `[img]`) in einem Feld – die Nachricht wird als Spam abgelehnt. „<3“ oder „a < b“ zählen nicht (Tag-Name direkt nach „<“, bis „>“ nur Attribute) | an |
 | `script` | kyrillische oder chinesische Zeichen in einem Feld | an |
+| `gibberish` | Buchstabensalat (ab v1.9.0): mindestens zwei Textfelder bestehen aus je einem einzigen Wort ab 12 Buchstaben, in dem mindestens dreimal auf einen Klein- ein Großbuchstabe folgt (`tPFBnMZQlNvTedfwhpI`) | an |
 | `links` | mehr Links in der Nachricht als erlaubt (`https?://`, `www.`; 0 = gar keine) | max. 1 |
 | `too_short` | Nachricht kürzer als die Mindestlänge (eine leere Nachricht blockt nicht) | 10 Zeichen |
 | `blocklist` | Begriff aus Sperrliste (lokal + zentral − Ausnahmen), Teilstring ohne Regex, Groß-/Kleinschreibung egal | an |
@@ -61,8 +63,8 @@ Die Deinstallation auf der Zentrale löscht `{prefix}fgr_spamhub` nicht.
 Einstellung „Blog-Kommentare prüfen“ (`comments`). Gleiche Bausteine wie bei CF7, eigene Grenzen:
 
 - Versteckte Felder (Zeitstempel, Honeypot) über die Aktion `comment_form` – funktioniert mit klassischen und Block-Themes und mit dem WooCommerce-Bewertungsformular. Prüfung im Filter `pre_comment_approved` (Priorität 20). Hat WordPress (Sperrliste, IP) oder ein anderes Plugin den Kommentar schon als Spam/Papierkorb eingestuft, bleibt es dabei, im Protokoll als `other`.
-- **Bot-Merkmale** (`honeypot`, `no_token`, `too_fast`, `pings`) → Kommentar wird abgewiesen (403, „Hinweis bei Ablehnung“ oder Standardtext, mit Zurück-Link).
-- **Inhalts-Merkmale** (`links`, `html`, `script`, `blocklist`, `name_url`, `too_short`) → Spam-Ordner (Standard, Fehlalarme unter Kommentare → Spam wiederherstellen) oder abweisen (`comment_action` = `reject`).
+- **Bot-Merkmale** (`honeypot`, `bad_ua`, `no_token`, `too_fast`, `pings`) → Kommentar wird abgewiesen (403, „Hinweis bei Ablehnung“ oder Standardtext, mit Zurück-Link).
+- **Inhalts-Merkmale** (`links`, `html`, `script`, `gibberish`, `blocklist`, `name_url`, `too_short`) → Spam-Ordner (Standard, Fehlalarme unter Kommentare → Spam wiederherstellen) oder abweisen (`comment_action` = `reject`).
 - Links: höchstens `comment_max_links` (Standard 2) im Kommentartext, das Feld „Website“ zählt nicht. Mindestlänge `comment_min_length` (Standard 0 = aus).
 - HTML zählt nur mit `<a>`, `<img>`, `<script>`, `<iframe>` usw. oder BBCode-Links, `<b>`/`<em>`/`<code>` sind erlaubt (Schalter `block_html` gilt für beides).
 - Name = Feld „Name“ (Adresse im Namen = `name_url`), Zeichensätze und Sperrliste über Name, E-Mail, Website und Text.
@@ -76,7 +78,7 @@ Einstellung „Blog-Kommentare prüfen“ (`comments`). Gleiche Bausteine wie be
 
 Einstellung „Registrierung neuer Konten prüfen“ (`registration`), gilt für WooCommerce „Mein Konto“ (`woocommerce_register_form` / `woocommerce_process_registration_errors`) und `wp-login.php?action=register` (`register_form` / `registration_errors`).
 
-- Bot-Merkmale wie bei Kommentaren: `honeypot`, `no_token`, `too_fast` (gemeinsame Prüfung `FGR_AS_Rules::bot_check()`, Felder per `FGR_AS_Rules::print_fields()`).
+- Bot-Merkmale wie bei Kommentaren: `honeypot`, `bad_ua`, `no_token`, `too_fast` (gemeinsame Prüfung `FGR_AS_Rules::bot_check()`, Felder per `FGR_AS_Rules::print_fields()`).
 - `name_url`: Internetadresse in Vor-/Nachname (`first_name`, `last_name`, `billing_*`, `account_*`), falls das Formular sie abfragt.
 - `disposable` (Einstellung `disposable`, Standard an): Domain der E-Mail-Adresse oder eine übergeordnete Domain steht in `includes/disposable-domains.php` (Filter `fgr_antispam_disposable_domains`).
 - `rate_limit`: mehr als `register_limit` (Standard 3, 0 = aus) angelegte Konten pro IP in der letzten Stunde.
@@ -120,7 +122,7 @@ Ohne Haken wird nichts gespeichert. Beim Abschalten bleiben vorhandene Daten bis
 
 Sichtbar nur für Administratoren mit einer `@fgr.design`-Adresse (Filter `fgr_antispam_can_manage`). Andere Administratoren sehen nur einen Hinweis, ihre POSTs werden ignoriert. Das ist ein Sichtschutz, keine Sicherheitsgrenze: Ein Administrator kann ohnehin Benutzer anlegen und Plugins bearbeiten.
 
-Jede Einstellung lässt sich in der `wp-config.php` festlegen, z. B. `define( 'FGR_ANTISPAM_MAX_LINKS', 2 );` (Schlüssel in Großbuchstaben mit Präfix `FGR_ANTISPAM_`: `ENABLED`, `CENTRAL`, `CENTRAL_URL`, `EXCEPTIONS`, `MAX_LINKS`, `BLOCK_SCRIPTS`, `BLOCK_HTML`, `MIN_LENGTH`, `MIN_SECONDS`, `HONEYPOT`, `NAME_FIELDS`, `NAME_EXCLUDE`, `MESSAGE_FIELDS`, `MESSAGE_EXCLUDE`, `MESSAGE`, `REPORTING`, `LOG_PASSED`, `RETENTION`, `RETENTION_PASSED`, `STORE_FULL`, `COMMENTS`, `COMMENT_REVIEWS`, `COMMENT_MAX_LINKS`, `COMMENT_MIN_LENGTH`, `COMMENT_ACTION`, `BLOCK_PINGS`, `REGISTRATION`, `DISPOSABLE`, `REGISTER_LIMIT`, `WC_CHECKOUT`, `CHECKOUT_ATTEMPTS`, `CHECKOUT_FAILED`). Das Feld ist dann im Backend gesperrt.
+Jede Einstellung lässt sich in der `wp-config.php` festlegen, z. B. `define( 'FGR_ANTISPAM_MAX_LINKS', 2 );` (Schlüssel in Großbuchstaben mit Präfix `FGR_ANTISPAM_`: `ENABLED`, `CENTRAL`, `CENTRAL_URL`, `EXCEPTIONS`, `MAX_LINKS`, `BLOCK_SCRIPTS`, `BLOCK_HTML`, `BLOCK_GIBBERISH`, `BLOCK_UA`, `MIN_LENGTH`, `MIN_SECONDS`, `HONEYPOT`, `NAME_FIELDS`, `NAME_EXCLUDE`, `MESSAGE_FIELDS`, `MESSAGE_EXCLUDE`, `MESSAGE`, `REPORTING`, `LOG_PASSED`, `RETENTION`, `RETENTION_PASSED`, `STORE_FULL`, `COMMENTS`, `COMMENT_REVIEWS`, `COMMENT_MAX_LINKS`, `COMMENT_MIN_LENGTH`, `COMMENT_ACTION`, `BLOCK_PINGS`, `REGISTRATION`, `DISPOSABLE`, `REGISTER_LIMIT`, `WC_CHECKOUT`, `CHECKOUT_ATTEMPTS`, `CHECKOUT_FAILED`). Das Feld ist dann im Backend gesperrt.
 
 ## WP-CLI
 

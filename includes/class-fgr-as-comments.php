@@ -23,7 +23,7 @@ class FGR_AS_Comments {
     const LOG_REVIEWS  = 999999002;
 
     /** Regeln, die auf einen Bot hindeuten – immer abweisen */
-    const BOT_RULES = [ 'honeypot', 'no_token', 'too_fast', 'pings' ];
+    const BOT_RULES = [ 'honeypot', 'bad_ua', 'no_token', 'too_fast', 'pings' ];
 
     /** Regel des aktuellen Kommentars, für comment_post */
     private static $current = null;

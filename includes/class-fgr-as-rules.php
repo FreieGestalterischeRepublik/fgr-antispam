@@ -221,6 +221,11 @@ class FGR_AS_Rules {
             }
         }
 
+        // Buchstabensalat
+        if ( $c['block_gibberish'] && self::is_gibberish( $data, $tags ) ) {
+            return 'gibberish';
+        }
+
         // Links in der Nachricht
         $links = 0;
         foreach ( $messages as $v ) {
@@ -250,7 +255,7 @@ class FGR_AS_Rules {
 
     /**
      * Bot-Merkmale aus den eigenen Feldern: Honeypot ausgefüllt, kein gültiger Zeitstempel, zu schnell.
-     * Gibt 'honeypot', 'no_token', 'too_fast' oder '' zurück. Auch für Registrierungen (FGR_AS_Woo).
+     * Dazu die Browserkennung. Gibt 'honeypot', 'bad_ua', 'no_token', 'too_fast' oder '' zurück. Auch für Registrierungen (FGR_AS_Woo).
      */
     public static function bot_check( array $raw, ?int $now = null, ?array $c = null ): string {
         $c   = $c ?? FGR_AS_Config::all();
@@ -259,6 +264,11 @@ class FGR_AS_Rules {
         // Honeypot
         if ( $c['honeypot'] && '' !== trim( (string) ( $raw[ self::F_HONEY ] ?? '' ) ) ) {
             return 'honeypot';
+        }
+
+        // Browserkennung (WordPress versieht $_SERVER mit Backslashes)
+        if ( $c['block_ua'] && self::is_bad_ua( (string) wp_unslash( $_SERVER['HTTP_USER_AGENT'] ?? '' ) ) ) { // phpcs:ignore WordPress.Security.ValidatedSanitizedInput
+            return 'bad_ua';
         }
 
         // Zeitprüfung
@@ -276,6 +286,36 @@ class FGR_AS_Rules {
             }
         }
         return '';
+    }
+
+    /** keine Browserkennung oder eine, die mit einem Anführungszeichen beginnt – das macht kein echter Browser */
+    public static function is_bad_ua( string $ua ): bool {
+        $ua = trim( $ua );
+        return '' === $ua || '"' === $ua[0] || "'" === $ua[0];
+    }
+
+    /**
+     * Zufällige Buchstabenfolgen („tPFBnMZQlNvTedfwhpI“) in mindestens zwei Textfeldern. Ein Feld zählt nur, wenn
+     * es aus einem einzigen Wort ab 12 Buchstaben (A–Z, ohne Ziffern und Umlaute) besteht und darin mindestens
+     * dreimal auf einen Klein- ein Großbuchstabe folgt. Ein einzelnes Feld reicht nie: Es könnte ein
+     * zusammengeschriebener Firmenname sein. Mit bekannten Feldtypen zählen nur [text] und [textarea], also
+     * keine versteckten Felder mit Kennungen.
+     */
+    public static function is_gibberish( array $data, ?array $tags = null ): bool {
+        $hits = 0;
+        foreach ( array_keys( $data ) as $key ) {
+            if ( null !== $tags && ! in_array( $tags[ $key ] ?? '', [ 'text', 'textarea' ], true ) ) {
+                continue;
+            }
+            foreach ( self::values( $data, [ (string) $key ] ) as $v ) {
+                $v = trim( $v );
+                if ( preg_match( '/^[A-Za-z]{12,}$/', $v ) && preg_match_all( '/[a-z](?=[A-Z])/', $v ) >= 3 ) {
+                    $hits++;
+                    break;
+                }
+            }
+        }
+        return $hits >= 2;
     }
 
     /**

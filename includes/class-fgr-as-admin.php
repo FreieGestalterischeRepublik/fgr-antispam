@@ -607,6 +607,10 @@ class FGR_AS_Admin {
                 <tr><th>Zeichensätze</th><td><label><input type="checkbox" name="block_scripts" value="1" <?php checked( $c['block_scripts'] ); echo $lock( 'block_scripts' ); ?>> kyrillische und chinesische Zeichen sperren</label></td></tr>
                 <tr><th>HTML</th><td><label><input type="checkbox" name="block_html" value="1" <?php checked( $c['block_html'] ); echo $lock( 'block_html' ); ?>> Nachrichten mit HTML oder BBCode sperren</label>
                     <p class="description">HTML-Tags wie <code>&lt;a href=…&gt;</code>, <code>&lt;img&gt;</code>, <code>&lt;script&gt;</code> oder BBCode wie <code>[url=…]</code> in einem beliebigen Feld. Zeichen wie „&lt;3“ oder „a &lt; b“ zählen nicht.</p></td></tr>
+                <tr><th>Buchstabensalat</th><td><label><input type="checkbox" name="block_gibberish" value="1" <?php checked( $c['block_gibberish'] ); echo $lock( 'block_gibberish' ); ?>> zufällige Buchstabenfolgen sperren</label>
+                    <p class="description">Nur wenn mindestens zwei Textfelder aus je einem einzigen Wort wie <code>tPFBnMZQlNvTedfwhpI</code> bestehen (ab 12 Buchstaben, mehrfach wechselnde Groß- und Kleinschreibung).</p></td></tr>
+                <tr><th>Browserkennung</th><td><label><input type="checkbox" name="block_ua" value="1" <?php checked( $c['block_ua'] ); echo $lock( 'block_ua' ); ?>> Einsendungen ohne oder mit defekter Browserkennung sperren</label>
+                    <p class="description">Echte Browser schicken immer eine Kennung und setzen sie nie in Anführungszeichen, manche Bots schon. Die Kennung wird nur geprüft, nicht gespeichert.</p></td></tr>
                 <tr><th>Mindestlänge</th><td><input type="number" name="min_length" min="0" value="<?php echo (int) $c['min_length']; ?>" class="small-text"<?php echo $lock( 'min_length' ); ?>> Zeichen in der Nachricht <span class="description">(0 = aus; eine leere Nachricht blockt nicht)</span></td></tr>
                 <tr><th>Zeitprüfung</th><td>frühestens nach <input type="number" name="min_seconds" min="0" value="<?php echo (int) $c['min_seconds']; ?>" class="small-text"<?php echo $lock( 'min_seconds' ); ?>> Sekunden absenden <span class="description">(0 = aus)</span>
                     <p class="description">Ohne gültigen Zeitstempel (Formular nicht geladen, z. B. ein Bot sendet direkt) wird die Einsendung ebenfalls abgelehnt.</p></td></tr>
@@ -799,7 +803,7 @@ class FGR_AS_Admin {
                 <?php submit_button( 'Prüfen', 'secondary', 'submit', false ); ?>
             </form>
             <?php if ( '' !== $text ) :
-                $rule  = FGR_AS_Rules::evaluate( [ 'nachricht' => $text ], [], null, [ 'min_seconds' => 0, 'honeypot' => false, 'message_fields' => 'nachricht', 'message_exclude' => '' ], [ 'nachricht' => 'textarea' ] );
+                $rule  = FGR_AS_Rules::evaluate( [ 'nachricht' => $text ], [], null, [ 'min_seconds' => 0, 'honeypot' => false, 'block_ua' => false, 'message_fields' => 'nachricht', 'message_exclude' => '' ], [ 'nachricht' => 'textarea' ] );
                 ?>
                 <p><?php echo '' === $rule ? '<strong class="fgr-as-ok">✓ würde durchgehen</strong>' : '<strong class="fgr-as-warn">✗ würde abgelehnt: ' . esc_html( FGR_AS_Log::RULES[ $rule ] ?? $rule ) . '</strong>'; ?>
                     <?php if ( 'blocklist' === $rule ) : ?>(Begriff: <code><?php echo esc_html( FGR_AS_Blocklist::match( $text, FGR_AS_Blocklist::terms() ) ); ?></code>)<?php endif; ?></p>

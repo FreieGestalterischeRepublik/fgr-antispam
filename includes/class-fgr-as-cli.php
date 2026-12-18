@@ -125,7 +125,7 @@ class FGR_AS_CLI {
             $data['name'] = $assoc['name'];
             $tags['name'] = 'text';
         }
-        $rule = FGR_AS_Rules::evaluate( $data, [], null, [ 'min_seconds' => 0, 'honeypot' => false, 'name_fields' => '', 'name_exclude' => '', 'message_fields' => '', 'message_exclude' => '' ], $tags );
+        $rule = FGR_AS_Rules::evaluate( $data, [], null, [ 'min_seconds' => 0, 'honeypot' => false, 'block_ua' => false, 'name_fields' => '', 'name_exclude' => '', 'message_fields' => '', 'message_exclude' => '' ], $tags );
         if ( '' === $rule ) {
             WP_CLI::success( 'würde durchgehen' );
         } else {
