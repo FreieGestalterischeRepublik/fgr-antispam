@@ -44,7 +44,7 @@ class FGR_AS_Log {
     ];
 
     /** Einträge ohne Nachrichtentext (Registrierung, Kasse) – fließen nicht in die Wortvorschläge ein */
-    const NO_TERMS = [ 999999003, 999999004 ];
+    const NO_TERMS = [ 999999003, 999999004, 999999005 ];
 
     const VERDICTS = [ '' => 'nicht bewertet', 'spam' => 'Spam', 'ham' => 'kein Spam' ];
 
@@ -434,6 +434,9 @@ class FGR_AS_Log {
         }
         if ( FGR_AS_Woo::LOG_CHECKOUT === $id ) {
             return 'Kasse';
+        }
+        if ( FGR_AS_Woo::LOG_TICKET === $id ) {
+            return 'Ticketsystem-Registrierung';
         }
         $title = $id ? get_the_title( $id ) : '';
         return $title ? $title . ' (#' . $id . ')' : ( $id ? '#' . $id : '–' );

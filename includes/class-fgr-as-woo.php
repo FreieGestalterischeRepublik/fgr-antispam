@@ -28,6 +28,7 @@ class FGR_AS_Woo {
     /** Kennungen im Protokoll statt einer Formular-ID */
     const LOG_REGISTER = 999999003;
     const LOG_CHECKOUT = 999999004;
+    const LOG_TICKET   = 999999005;
 
     const WINDOW   = HOUR_IN_SECONDS;
     const META_IP  = '_fgr_as_ip';
@@ -139,6 +140,48 @@ class FGR_AS_Woo {
         self::hit( 'reg', self::ip_hash() );
         $user = get_userdata( (int) $user_id );
         self::log( self::LOG_REGISTER, 'passed', $user ? self::domain( (string) $user->user_email ) : '', $_POST ); // phpcs:ignore WordPress.Security.NonceVerification
+    }
+
+    /**
+     * Schnittstelle für das FGR Ticketsystem (ab v1.10.0): Das prüft Bot-Merkmale im eigenen
+     * Registrierungsformular selbst; hier kommen die Wegwerf-Adressen und das Protokoll dazu.
+     * Unabhängig vom Schalter „registration“, der nur WooCommerce und wp-login.php betrifft.
+     *
+     * @param string   $rule bereits zutreffende Regel oder ''
+     * @param int|null $secs Sekunden zwischen Laden und Absenden, null ohne gültigen Zeitstempel
+     * @return string Regel-Kennung oder ''
+     */
+    public static function check_ticket_registration( string $email, string $rule, ?int $secs ): string {
+        if ( ! FGR_AS_Config::get( 'enabled' ) ) {
+            return $rule;
+        }
+        try {
+            if ( '' === $rule && FGR_AS_Config::get( 'disposable' ) && self::is_disposable( $email ) ) {
+                $rule = 'disposable';
+            }
+            if ( '' !== $rule ) {
+                self::log_ticket_registration( $email, $rule, $secs );
+            }
+        } catch ( \Throwable $e ) {
+            // ein Fehler hier darf die Registrierung nicht verhindern
+        }
+        return $rule;
+    }
+
+    /** Registrierung im Ticketsystem protokollieren; $rule „passed“ = durchgelassen */
+    public static function log_ticket_registration( string $email, string $rule, ?int $secs ): void {
+        if ( ! FGR_AS_Config::get( 'enabled' ) ) {
+            return;
+        }
+        try {
+            $domain  = self::domain( $email );
+            $signals = FGR_AS_Rules::signals( [], [], '' );
+            $signals['secs']     = $secs;
+            $signals['honeypot'] = 'honeypot' === $rule;
+            FGR_AS_Log::add( self::LOG_TICKET, $rule, self::ip(), '' !== $domain ? 'Domain: ' . $domain : '', $signals );
+        } catch ( \Throwable $e ) {
+            // Protokoll ist Nebensache
+        }
     }
 
     private static function registration_message( string $rule ): string {

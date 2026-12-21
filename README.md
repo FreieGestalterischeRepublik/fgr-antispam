@@ -86,6 +86,7 @@ Einstellung „Registrierung neuer Konten prüfen“ (`registration`), gilt für
 - Meldungen: Wegwerf-Adresse, zu viele Konten und Adresse im Namen bekommen einen eigenen Text, Bot-Merkmale den „Hinweis bei Ablehnung“ oder einen Standardtext (Filter `fgr_antispam_registration_message`).
 - Konten, die an der Kasse angelegt werden, prüft das nicht.
 - Protokoll: „Formular“ `999999003` = „Registrierung“, als Text nur die Domain der E-Mail-Adresse.
+- **FGR Ticketsystem** (ab v1.10.0, Ticketsystem ab v1.12.0): prüft sein Registrierungsformular selbst und nutzt über `FGR_AS_Woo::check_ticket_registration()` zusätzlich die Wegwerf-Adressen (`disposable`) und das Protokoll („Formular“ `999999005` = „Ticketsystem-Registrierung“). Unabhängig vom Schalter `registration`. Ohne Ticketsystem ohne Wirkung.
 - **Selbsttest** im Status: lädt „Mein Konto“ bzw. die WordPress-Registrierung ohne Anmeldung und sucht die versteckten Felder.
 
 ## WooCommerce-Kasse (ab v1.8.0, Standard aus)
