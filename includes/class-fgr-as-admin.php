@@ -538,7 +538,7 @@ class FGR_AS_Admin {
         };
         $logging = array_filter( [ $c['reporting'] ? 'blockierte' : '', $c['log_passed'] ? 'durchgelassene' : '' ] );
         ?>
-        <p>Schützt die Contact-Form-7-Formulare und auf Wunsch Kommentare, Registrierungen und die WooCommerce-Kasse dieser Seite vor Spam und Missbrauch, komplett auf diesem Server, ohne externe Dienste. Diese Seite sehen nur Administratoren mit einer @fgr.design-Adresse.</p>
+        <p>Schützt die Contact-Form-7-Formulare und auf Wunsch Kommentare, Registrierungen, die WooCommerce-Kasse und GiveWP-Spendenformulare dieser Seite vor Spam und Missbrauch, komplett auf diesem Server, ohne externe Dienste. Diese Seite sehen nur Administratoren mit einer @fgr.design-Adresse.</p>
 
         <div class="fgr-as-box">
             <h2>Status</h2>
@@ -583,6 +583,28 @@ class FGR_AS_Admin {
                     echo $limits ? '<span class="fgr-as-ok">geschützt</span> · ' . esc_html( implode( ' und ', $limits ) ) . ' pro IP und Stunde' : '<span class="fgr-as-warn">eingeschaltet, aber beide Grenzen stehen auf 0</span>';
                 }
             ?></p>
+            <?php if ( FGR_AS_Give::available() || $c['givewp'] ) : ?>
+            <p>Spendenformulare: <?php
+                if ( ! FGR_AS_Give::available() ) {
+                    echo '<span class="fgr-as-warn">eingeschaltet, aber GiveWP ist nicht aktiv</span>';
+                } else {
+                    $give_forms = FGR_AS_Give::form_counts();
+                    if ( ! $c['givewp'] ) {
+                        echo '<span class="fgr-as-muted">nicht geprüft</span> <span class="description">(GiveWP ist aktiv – Prüfung unten einschalten?)</span>';
+                    } else {
+                        $give_rules = array_filter( [
+                            $c['block_ua'] ? 'Browserkennung' : '',
+                            $c['givewp_min_seconds'] ? 'mindestens ' . (int) $c['givewp_min_seconds'] . ' Sekunden' : '',
+                        ] );
+                        echo $give_rules ? '<span class="fgr-as-ok">werden geprüft</span> · ' . esc_html( implode( ' und ', $give_rules ) ) : '<span class="fgr-as-warn">eingeschaltet, aber Browserkennung und Mindestzeit sind aus</span>';
+                        if ( $give_forms['v3'] && ! FGR_AS_Give::v3_supported() ) {
+                            echo '<br><span class="fgr-as-warn">✗ ' . (int) $give_forms['v3'] . ' Formular(e) aus dem Visual Form Builder sind NICHT geschützt – dafür ist GiveWP ab ' . esc_html( FGR_AS_Give::V3_MIN ) . ' nötig (installiert: ' . esc_html( GIVE_VERSION ) . ').</span>';
+                        }
+                    }
+                    echo '<br><span class="description">veröffentlicht: ' . (int) $give_forms['classic'] . ' klassische(s) Formular(e), ' . (int) $give_forms['v3'] . ' aus dem Visual Form Builder</span>';
+                }
+            ?></p>
+            <?php endif; ?>
             <p>Zeitstempel für die Zeitprüfung: <span id="fgr-as-selftest" class="fgr-as-muted">wird geprüft …</span></p>
             <form method="post" style="display:inline">
                 <?php wp_nonce_field( 'fgr_antispam', 'fgr_as_nonce' ); ?>
@@ -675,6 +697,12 @@ class FGR_AS_Admin {
                         höchstens <input type="number" name="checkout_failed" min="0" max="99" value="<?php echo (int) $c['checkout_failed']; ?>" class="small-text"<?php echo $lock( 'checkout_failed' ); ?>> fehlgeschlagene Zahlungen pro IP-Adresse und Stunde <span class="description">(0 = unbegrenzt)</span></p>
                     <p class="description">Bei einem <strong>Kartentest</strong> probieren Bots gestohlene Kreditkarten mit vielen kleinen Bestellungen aus. Der Shop zahlt dafür Gebühren, und der Zahlungsanbieter kann das Konto sperren. Hier wird deshalb nur gezählt: Bestellversuche (klassische Kasse und Block-Checkout) und Bestellungen mit Status „Fehlgeschlagen“. Ist eine Grenze erreicht, lehnt die Kasse von dieser IP-Adresse eine Stunde lang neue Versuche mit einem Hinweis ab. Keine versteckten Felder und keine Inhaltsprüfung, damit Express-Zahlungen (Apple Pay, PayPal-Buttons) und Checkout-Plugins weiter funktionieren. Administratoren und Shop-Manager werden nie gebremst.<br>
                         Wurde ein echter Kunde gesperrt: <code>wp fgr-spam unblock &lt;IP-Adresse&gt;</code> oder eine Stunde warten. Liegt die Seite hinter einem Proxy oder CDN (z. B. Cloudflare), sehen alle Besucher gleich aus – dann nicht einschalten oder die echte IP über den Filter <code>fgr_antispam_client_ip</code> liefern.</p></td></tr>
+                <tr><th>GiveWP-Spenden</th><td>
+                    <?php if ( ! FGR_AS_Give::available() ) : ?><p class="description" style="margin-top:0">GiveWP ist auf dieser Seite nicht aktiv – die Einstellung wirkt erst, wenn es aktiviert wird.</p><?php endif; ?>
+                    <p style="margin-top:0"><label><input type="checkbox" name="givewp" value="1" <?php checked( $c['givewp'] ); echo $lock( 'givewp' ); ?>> <strong>GiveWP-Spendenformulare prüfen</strong></label></p>
+                    <p>frühestens nach <input type="number" name="givewp_min_seconds" min="0" max="60" value="<?php echo (int) $c['givewp_min_seconds']; ?>" class="small-text"<?php echo $lock( 'givewp_min_seconds' ); ?>> Sekunden absenden <span class="description">(0 = aus, höchstens 60)</span></p>
+                    <p class="description">Gegen Bots, die das Formular mit dem voreingestellten Betrag abschicken und offene Spenden hinterlassen. Geprüft werden nur die <strong>Browserkennung</strong> (Schalter oben) und die <strong>Mindestzeit</strong>. Im Zweifel geht die Spende durch: Fehlt der Zeitstempel (z. B. ohne JavaScript), wird nicht gesperrt. Wer zu schnell war, wird gebeten, kurz zu warten und noch einmal zu klicken. Keine Inhaltsprüfung, keine Sperrliste, keine Sperre nach IP-Adresse.<br>
+                        Gilt für klassische Formulare und für Formulare aus dem Visual Form Builder (ab GiveWP <?php echo esc_html( FGR_AS_Give::V3_MIN ); ?>). Im Protokoll stehen abgelehnte Versuche als „Spendenformulare“, ohne Namen, E-Mail-Adresse oder Betrag.</p></td></tr>
             </table>
             <?php submit_button( 'Einstellungen speichern' ); ?>
         </form>
@@ -744,7 +772,7 @@ class FGR_AS_Admin {
     }
 
     private static function privacy_text( array $c ): string {
-        $where = array_filter( [ 'in Kontaktformularen', $c['comments'] ? 'in Kommentaren' : '', $c['registration'] ? 'bei der Registrierung' : '', $c['wc_checkout'] ? 'im Bestellprozess' : '' ] );
+        $where = array_filter( [ 'in Kontaktformularen', $c['comments'] ? 'in Kommentaren' : '', $c['registration'] ? 'bei der Registrierung' : '', $c['wc_checkout'] ? 'im Bestellprozess' : '', $c['givewp'] ? 'in Spendenformularen' : '' ] );
         $last  = array_pop( $where );
         $text  = 'Schutz vor Spam' . ( $where ? ' ' . implode( ', ', $where ) . ' und ' : ' ' ) . $last . "\nZum Schutz vor missbräuchlicher Nutzung unserer Kontaktformulare (Spam) prüfen wir eingehende Nachrichten automatisiert auf typische Spam-Merkmale, z. B. Links, HTML, bestimmte Begriffe, die Ausfüllzeit und ein für Menschen unsichtbares Prüffeld. Die Prüfung findet ausschließlich auf unserem eigenen Server statt; es werden keine Daten an Dritte übermittelt.";
         if ( $c['comments'] ) {
@@ -755,6 +783,9 @@ class FGR_AS_Admin {
         }
         if ( $c['wc_checkout'] && class_exists( 'WooCommerce' ) ) {
             $text .= ' Zum Schutz vor Missbrauch der Bezahlfunktion (Ausprobieren gestohlener Zahlungsdaten) zählen wir Bestellversuche und fehlgeschlagene Zahlungen je IP-Adresse. Dafür speichern wir die IP-Adresse nur als nicht rückrechenbaren Hash für höchstens eine Stunde sowie diesen Hash an der jeweiligen Bestellung.';
+        }
+        if ( $c['givewp'] && FGR_AS_Give::available() ) {
+            $text .= ' Bei Spendenformularen prüfen wir zum Schutz vor automatisierten Einsendungen nur die Browserkennung und die Ausfüllzeit; die Browserkennung speichern wir dabei nicht.';
         }
         if ( $c['reporting'] ) {
             $text .= ' Als Spam abgewiesene Einsendungen protokollieren wir zur Kontrolle der Prüfregeln für ' . (int) $c['retention'] . ' Tage in gekürzter Form (Zeitpunkt, Formular, Prüfergebnis, technische Merkmale wie die Ausfüllzeit, IP-Adresse nur als nicht rückrechenbarer Hash und ein Auszug des Textes von höchstens 200 Zeichen ohne E-Mail-Adressen und Telefonnummern) und löschen sie danach automatisch.';

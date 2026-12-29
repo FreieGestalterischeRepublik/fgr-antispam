@@ -130,13 +130,17 @@ class FGR_AS_Rules {
         wp_register_style( 'fgr-antispam', false, [], FGR_AS_VERSION );
         wp_enqueue_style( 'fgr-antispam' );
         wp_add_inline_style( 'fgr-antispam', '.wpcf7 .fgr-as-hp{position:absolute!important;left:-9999px!important;top:auto!important;width:1px!important;height:1px!important;overflow:hidden!important}' );
-        if ( FGR_AS_Config::get( 'min_seconds' ) > 0 ) {
+        $std  = FGR_AS_Config::get( 'min_seconds' ) > 0;
+        $give = FGR_AS_Give::time_active();
+        if ( $std || $give ) {
             wp_enqueue_script( 'fgr-antispam', FGR_AS_URL . 'assets/js/fgr-antispam.js', [], FGR_AS_VERSION, true );
             wp_add_inline_script( 'fgr-antispam', 'window.fgrAntispam=' . wp_json_encode( [
                 'url'  => esc_url_raw( rest_url( 'fgr-antispam/v1/token' ) ),
                 'ajax' => esc_url_raw( admin_url( 'admin-ajax.php?action=fgr_antispam_token' ) ),
                 't'   => self::F_TIME,
                 's'   => self::F_SIG,
+                'std'  => $std,
+                'give' => $give,
             ] ) . ';', 'before' );
         }
     }
@@ -286,6 +290,21 @@ class FGR_AS_Rules {
             }
         }
         return '';
+    }
+
+    /**
+     * Sekunden seit dem Laden des Formulars, null ohne gültigen Zeitstempel (fehlt, falsche Signatur, älter als
+     * 24 Stunden). Ob er schon verwendet wurde, spielt hier keine Rolle (GiveWP prüft beim Absenden zweimal).
+     */
+    public static function token_age( array $raw, ?int $now = null ): ?int {
+        $now = $now ?? time();
+        $t   = $raw[ self::F_TIME ] ?? '';
+        $s   = $raw[ self::F_SIG ] ?? '';
+        if ( ! is_string( $t ) || ! is_string( $s ) || ! ctype_digit( $t ) || ! hash_equals( self::sign( (int) $t ), $s )
+            || (int) $t > $now + 60 || $now - (int) $t > self::TOKEN_MAX_AGE ) {
+            return null;
+        }
+        return max( 0, $now - (int) $t );
     }
 
     /** keine Browserkennung oder eine, die mit einem Anführungszeichen beginnt – das macht kein echter Browser */

@@ -43,8 +43,8 @@ class FGR_AS_Log {
         'passed'    => 'durchgelassen',
     ];
 
-    /** Einträge ohne Nachrichtentext (Registrierung, Kasse) – fließen nicht in die Wortvorschläge ein */
-    const NO_TERMS = [ 999999003, 999999004, 999999005 ];
+    /** Einträge ohne Nachrichtentext (Registrierung, Kasse, Spenden) – fließen nicht in die Wortvorschläge ein */
+    const NO_TERMS = [ 999999003, 999999004, 999999005, 999999006 ];
 
     const VERDICTS = [ '' => 'nicht bewertet', 'spam' => 'Spam', 'ham' => 'kein Spam' ];
 
@@ -437,6 +437,9 @@ class FGR_AS_Log {
         }
         if ( FGR_AS_Woo::LOG_TICKET === $id ) {
             return 'Ticketsystem-Registrierung';
+        }
+        if ( FGR_AS_Give::LOG_GIVE === $id ) {
+            return 'Spendenformulare';
         }
         $title = $id ? get_the_title( $id ) : '';
         return $title ? $title . ' (#' . $id . ')' : ( $id ? '#' . $id : '–' );

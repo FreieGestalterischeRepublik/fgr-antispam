@@ -1,8 +1,8 @@
 <?php
 /**
  * Plugin Name:  FGR Antispam
- * Description:  Ein Plugin der Freien Gestalterischen Republik. Schützt Contact-Form-7-Formulare und auf Wunsch Blog-Kommentare, Registrierungen und die WooCommerce-Kasse vor Spam und Missbrauch, komplett lokal ohne externe Dienste: zentrale Wortliste, Link-, Zeichensatz-, Längen- und Zeitprüfung, Honeypot, optionales Spam-Protokoll.
- * Version:      1.10.0
+ * Description:  Ein Plugin der Freien Gestalterischen Republik. Schützt Contact-Form-7-Formulare und auf Wunsch Blog-Kommentare, Registrierungen, die WooCommerce-Kasse und GiveWP-Spendenformulare vor Spam und Missbrauch, komplett lokal ohne externe Dienste: zentrale Wortliste, Link-, Zeichensatz-, Längen- und Zeitprüfung, Honeypot, optionales Spam-Protokoll.
+ * Version:      1.11.0
  * Author:       Freie Gestalterische Republik
  * Author URI:   https://fgr.design
  * License:      GPL-2.0-or-later
@@ -13,7 +13,7 @@
 
 defined( 'ABSPATH' ) || exit;
 
-define( 'FGR_AS_VERSION', '1.10.0' );
+define( 'FGR_AS_VERSION', '1.11.0' );
 define( 'FGR_AS_FILE', __FILE__ );
 define( 'FGR_AS_DIR', plugin_dir_path( __FILE__ ) );
 define( 'FGR_AS_URL', plugin_dir_url( __FILE__ ) );
@@ -154,6 +154,7 @@ require_once FGR_AS_DIR . 'includes/class-fgr-as-log.php';
 require_once FGR_AS_DIR . 'includes/class-fgr-as-rules.php';
 require_once FGR_AS_DIR . 'includes/class-fgr-as-comments.php';
 require_once FGR_AS_DIR . 'includes/class-fgr-as-woo.php';
+require_once FGR_AS_DIR . 'includes/class-fgr-as-give.php';
 require_once FGR_AS_DIR . 'includes/class-fgr-as-hub.php';
 
 register_activation_hook( __FILE__, [ 'FGR_AS_Log', 'install' ] );
@@ -175,6 +176,8 @@ add_action( 'plugins_loaded', function () {
     FGR_AS_Comments::init();
     // Registrierung und WooCommerce-Kasse – nur mit „registration“ bzw. „wc_checkout“ (Standard aus)
     FGR_AS_Woo::init();
+    // GiveWP-Spendenformulare – nur mit „givewp“ (Standard aus) und aktivem GiveWP
+    FGR_AS_Give::init();
     if ( is_admin() ) {
         require_once FGR_AS_DIR . 'includes/class-fgr-as-admin.php';
         new FGR_AS_Admin();

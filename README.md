@@ -1,6 +1,6 @@
 # FGR Antispam
 
-Ein Plugin der Freien Gestalterischen Republik. Schützt Contact-Form-7-Formulare und auf Wunsch Blog-Kommentare, Registrierungen und die WooCommerce-Kasse vor Spam und Missbrauch – komplett auf dem Server der Seite, ohne externe Dienste (kein Akismet, reCAPTCHA, Turnstile, keine DNSBL- oder Geo-IP-Abfragen).
+Ein Plugin der Freien Gestalterischen Republik. Schützt Contact-Form-7-Formulare und auf Wunsch Blog-Kommentare, Registrierungen, die WooCommerce-Kasse und GiveWP-Spendenformulare vor Spam und Missbrauch – komplett auf dem Server der Seite, ohne externe Dienste (kein Akismet, reCAPTCHA, Turnstile, keine DNSBL- oder Geo-IP-Abfragen).
 
 ## Prüfungen
 
@@ -100,6 +100,18 @@ Einstellung „Kasse vor Kartentests schützen“ (`wc_checkout`). Bewusst **nur
 - Entsperren: `wp fgr-spam unblock <IP>`.
 - Protokoll: „Formular“ `999999004` = „Kasse“, ohne Text.
 
+## GiveWP-Spendenformulare (ab v1.11.0, Standard aus)
+
+Einstellung „GiveWP-Spendenformulare prüfen“ (`givewp`), wirkt nur mit aktivem GiveWP. Gegen Bots, die das Formular mit dem voreingestellten Betrag abschicken und offene Spenden hinterlassen. Eine verlorene Spende ist schlimmer als ein Bot-Eintrag, deshalb **nur zwei Prüfungen**, und im Zweifel geht die Spende durch:
+
+- `bad_ua`: keine oder in Anführungszeichen gesetzte Browserkennung (Schalter `block_ua`).
+- `too_fast`: schneller abgeschickt als `givewp_min_seconds` (Standard 8, 0 = aus, höchstens 60), unabhängig von `min_seconds`. Fehlt der Zeitstempel, ist er ungültig oder älter als 24 Std., wird **nicht** gesperrt (kein `no_token`).
+- Keine Inhaltsprüfung, keine Wortliste, kein eigener Honeypot, keine Sperre nach IP. Ein Fehler in einer Regel lässt die Spende durch.
+- **Klassische Formulare** (alle Vorlagen, auch Pop-up und mehrere Formulare je Seite): `give_checkout_error_checks`, Ablehnung mit `give_set_error()`. GiveWP ruft den Hook beim Absenden zweimal auf (AJAX, dann echtes Absenden), bei PayPal Commerce auch vor dem Anlegen der Bestellung – der Zeitstempel wird deshalb nie verbraucht. Er kommt per Skript (cache-fest) und wird während des Ausfüllens nicht erneuert. In den iframe-Vorlagen „Classic“ und „Sequoia“ entfernt GiveWP fremde Skripte, `embed_script()` reiht unseres wieder ein.
+- **Visual Form Builder (v3)**, ab GiveWP 3.15: Route `givewp-donate`, Hook `givewp_donate_form_data_validated` (vor dem Anlegen von Spender, Spende und Zahlung). Der Zeitstempel hängt an der Absende-Adresse `donateUrl`, ein eigenes Formularfeld würde GiveWP an jeder Spende speichern. Abgelehnt wird mit einer JSON-Antwort statt einer Exception, sonst schriebe GiveWP Name und E-Mail-Adresse in sein eigenes Protokoll. Bei älterem GiveWP warnt der Status, dass v3-Formulare nicht geschützt sind.
+- Texte per Filter `fgr_antispam_donation_message` (Text, Regel). Der „Hinweis bei Ablehnung“ gilt hier nicht, er spricht von Nachrichten.
+- Protokoll: nur abgelehnte Versuche, „Formular“ `999999006` = „Spendenformulare“, als Text nur die Nummer des Formulars, dazu die Sekunden bis zum Absenden.
+
 ## Protokoll (optional, Standard aus)
 
 - **Blockierte Einsendungen** protokollieren, aufbewahren 1–30 Tage (Standard 14, Einstellung `retention`).
@@ -123,7 +135,7 @@ Ohne Haken wird nichts gespeichert. Beim Abschalten bleiben vorhandene Daten bis
 
 Sichtbar nur für Administratoren mit einer `@fgr.design`-Adresse (Filter `fgr_antispam_can_manage`). Andere Administratoren sehen nur einen Hinweis, ihre POSTs werden ignoriert. Das ist ein Sichtschutz, keine Sicherheitsgrenze: Ein Administrator kann ohnehin Benutzer anlegen und Plugins bearbeiten.
 
-Jede Einstellung lässt sich in der `wp-config.php` festlegen, z. B. `define( 'FGR_ANTISPAM_MAX_LINKS', 2 );` (Schlüssel in Großbuchstaben mit Präfix `FGR_ANTISPAM_`: `ENABLED`, `CENTRAL`, `CENTRAL_URL`, `EXCEPTIONS`, `MAX_LINKS`, `BLOCK_SCRIPTS`, `BLOCK_HTML`, `BLOCK_GIBBERISH`, `BLOCK_UA`, `MIN_LENGTH`, `MIN_SECONDS`, `HONEYPOT`, `NAME_FIELDS`, `NAME_EXCLUDE`, `MESSAGE_FIELDS`, `MESSAGE_EXCLUDE`, `MESSAGE`, `REPORTING`, `LOG_PASSED`, `RETENTION`, `RETENTION_PASSED`, `STORE_FULL`, `COMMENTS`, `COMMENT_REVIEWS`, `COMMENT_MAX_LINKS`, `COMMENT_MIN_LENGTH`, `COMMENT_ACTION`, `BLOCK_PINGS`, `REGISTRATION`, `DISPOSABLE`, `REGISTER_LIMIT`, `WC_CHECKOUT`, `CHECKOUT_ATTEMPTS`, `CHECKOUT_FAILED`). Das Feld ist dann im Backend gesperrt.
+Jede Einstellung lässt sich in der `wp-config.php` festlegen, z. B. `define( 'FGR_ANTISPAM_MAX_LINKS', 2 );` (Schlüssel in Großbuchstaben mit Präfix `FGR_ANTISPAM_`: `ENABLED`, `CENTRAL`, `CENTRAL_URL`, `EXCEPTIONS`, `MAX_LINKS`, `BLOCK_SCRIPTS`, `BLOCK_HTML`, `BLOCK_GIBBERISH`, `BLOCK_UA`, `MIN_LENGTH`, `MIN_SECONDS`, `HONEYPOT`, `NAME_FIELDS`, `NAME_EXCLUDE`, `MESSAGE_FIELDS`, `MESSAGE_EXCLUDE`, `MESSAGE`, `REPORTING`, `LOG_PASSED`, `RETENTION`, `RETENTION_PASSED`, `STORE_FULL`, `COMMENTS`, `COMMENT_REVIEWS`, `COMMENT_MAX_LINKS`, `COMMENT_MIN_LENGTH`, `COMMENT_ACTION`, `BLOCK_PINGS`, `REGISTRATION`, `DISPOSABLE`, `REGISTER_LIMIT`, `WC_CHECKOUT`, `CHECKOUT_ATTEMPTS`, `CHECKOUT_FAILED`, `GIVEWP`, `GIVEWP_MIN_SECONDS`). Das Feld ist dann im Backend gesperrt.
 
 ## WP-CLI
 
@@ -148,6 +160,7 @@ fgr-antispam/
 │   ├── class-fgr-as-blocklist.php   # zentrale Liste, Zusammenführung, Abgleich
 │   ├── class-fgr-as-rules.php       # Prüfregeln, Zeitstempel, Honeypot
 │   ├── class-fgr-as-woo.php         # Registrierung, WooCommerce-Kasse (Zähler pro IP)
+│   ├── class-fgr-as-give.php        # GiveWP-Spendenformulare (ab v1.11.0)
 │   ├── disposable-domains.php       # Wegwerf-E-Mail-Dienste
 │   ├── class-fgr-as-comments.php    # Prüfung von Kommentaren (ab v1.7.0)
 │   ├── class-fgr-as-log.php         # Protokoll, Zähler, Aufräumen

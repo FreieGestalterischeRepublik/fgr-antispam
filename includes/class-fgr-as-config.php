@@ -48,6 +48,9 @@ class FGR_AS_Config {
         'wc_checkout'        => false,     // Kasse vor Kartentests schützen
         'checkout_attempts'  => 15,        // Bestellversuche pro IP und Stunde, 0 = unbegrenzt
         'checkout_failed'    => 5,         // fehlgeschlagene Zahlungen pro IP und Stunde, 0 = unbegrenzt
+        // GiveWP (ab v1.11.0)
+        'givewp'             => false,     // Spendenformulare prüfen (Browserkennung, Mindestzeit)
+        'givewp_min_seconds' => 8,         // Mindestzeit für Spenden, 0 = aus, höchstens 60
     ];
 
     private static $cache = null;
@@ -102,6 +105,9 @@ class FGR_AS_Config {
             }
             if ( in_array( $key, [ 'register_limit', 'checkout_attempts', 'checkout_failed' ], true ) ) {
                 return min( 99, $value );
+            }
+            if ( 'givewp_min_seconds' === $key ) {
+                return min( 60, $value ); // ein Tippfehler darf keine Spenden aussperren
             }
             return $value;
         }
